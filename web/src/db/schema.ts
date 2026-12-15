@@ -19,6 +19,8 @@ export const users = pgTable('users', {
   buckets: jsonb('buckets').$type<BucketUsage[]>().notNull().default([]),
   usageMeasuredAt: at('usage_measured_at'),
   usageDirty: boolean('usage_dirty').notNull().default(false),
+  // Set while a measurement runs. One left behind by a stopped process marks the tenant for retry.
+  usageMeasuringSince: at('usage_measuring_since'),
   createdAt: at('created_at').notNull().defaultNow(),
 });
 

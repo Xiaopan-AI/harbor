@@ -1,14 +1,16 @@
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, eq, isNotNull, lt, or } from 'drizzle-orm';
 import { db, schema } from '@/db';
-import { refreshUsage } from '@/lib/gateway';
+import { MEASUREMENT_LEASE_MS, refreshUsage } from '@/lib/gateway';
 import { isInternal } from '@/lib/internal';
 
 export const maxDuration = 3600;
 
-// Called on a schedule (every few minutes): re-measures storage for tenants that wrote data.
+// Called on a schedule (every few minutes): re-measures storage for tenants that wrote data, and
+// for tenants whose last measurement was interrupted (its mark has outlived the lease).
 export async function POST(request: Request) {
   if (!isInternal(request)) return new Response(null, { status: 401 });
-  const dirty = await db().select().from(schema.users).where(and(eq(schema.users.usageDirty, true), isNotNull(schema.users.tenant)));
+  const interrupted = lt(schema.users.usageMeasuringSince, new Date(Date.now() - MEASUREMENT_LEASE_MS));
+  const dirty = await db().select().from(schema.users).where(and(or(eq(schema.users.usageDirty, true), interrupted), isNotNull(schema.users.tenant)));
   let measured = 0, failed = 0;
   for (const user of dirty) {
     try {
