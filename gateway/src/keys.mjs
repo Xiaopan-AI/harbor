@@ -13,7 +13,13 @@ const PUBLIC_FIELDS = ['status', 'readOnly', 'tenant', 'writable', 'remainingByt
 //    charge when the upload completes.
 const UPLOAD_TTL_MS = 25 * 3600_000; // rclone expires idle multipart uploads after 24h
 export function createLedger(epoch = randomUUID()) {
-  const tenants = new Map(); // tenant -> { total, acked, uploads: Map(uploadKey -> { bytes, at }) }
+  const tenants = new Map(); // tenant -> { total, acked, uploads: Map(uploadKey -> { parts: Map(number -> bytes), at }) }
+  const size = (upload) => { let n = 0; for (const bytes of upload.parts.values()) n += bytes; return n; };
+  // Abandoned uploads stop counting once rclone has expired them, whether or not anything else happens.
+  const live = (t, now = Date.now()) => {
+    for (const [key, upload] of t.uploads) if (now - upload.at > UPLOAD_TTL_MS) t.uploads.delete(key);
+    return t.uploads;
+  };
   const entry = (tenant) => {
     if (!tenants.has(tenant)) tenants.set(tenant, { total: 0, acked: 0, uploads: new Map() });
     return tenants.get(tenant);
@@ -23,22 +29,25 @@ export function createLedger(epoch = randomUUID()) {
       const t = tenants.get(tenant);
       if (!t) return 0;
       let parts = 0;
-      for (const upload of t.uploads.values()) parts += upload.bytes;
+      for (const upload of live(t).values()) parts += size(upload);
       return t.total - t.acked + parts;
     },
+    // What a part number already counts for, so a retried or replaced part is not charged twice.
+    partBytes: (tenant, uploadKey, partNumber) => tenants.get(tenant)?.uploads.get(uploadKey)?.parts.get(String(partNumber)) ?? 0,
     charge(tenant, bytes) { if (bytes > 0) entry(tenant).total += bytes; },
-    chargePart(tenant, uploadKey, bytes) {
+    chargePart(tenant, uploadKey, partNumber, bytes) {
       const t = entry(tenant), now = Date.now();
-      for (const [key, upload] of t.uploads) if (now - upload.at > UPLOAD_TTL_MS) t.uploads.delete(key);
-      const upload = t.uploads.get(uploadKey) ?? { bytes: 0, at: now };
-      t.uploads.set(uploadKey, { bytes: upload.bytes + bytes, at: now });
+      const upload = live(t, now).get(uploadKey) ?? { parts: new Map(), at: now };
+      upload.parts.set(String(partNumber), bytes); // replaces an earlier attempt at the same part
+      upload.at = now;
+      t.uploads.set(uploadKey, upload);
     },
     // completed: the object is now in storage and its bytes become an ordinary charge.
     finishUpload(tenant, uploadKey, completed) {
       const t = tenants.get(tenant), upload = t?.uploads.get(uploadKey);
       if (!upload) return;
       t.uploads.delete(uploadKey);
-      if (completed) t.total += upload.bytes;
+      if (completed) t.total += size(upload);
     },
     // Taken when a measurement starts; charges made afterwards are not covered by it.
     boundary: (tenant) => `${epoch}:${tenants.get(tenant)?.total ?? 0}`,

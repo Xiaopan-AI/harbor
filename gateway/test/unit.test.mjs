@@ -222,19 +222,32 @@ test('ledger: acknowledgements are idempotent and never cover later charges', ()
 test('ledger: multipart parts stay charged until the upload completes and is measured', () => {
   const ledger = createLedger('epoch-a');
   const T = 'u_aaaaaaaaaaaaaaaa';
-  ledger.chargePart(T, '/b/big\nu1', 200);
+  ledger.chargePart(T, '/b/big\nu1', 1, 200);
   ledger.acknowledge(T, ledger.boundary(T)); // a storage measurement cannot see parts on local disk
   assert.equal(ledger.pending(T), 200);
-  ledger.chargePart(T, '/b/big\nu1', 200);
+  ledger.chargePart(T, '/b/big\nu1', 1, 200); // the same part again: not charged twice
+  assert.equal(ledger.pending(T), 200);
+  ledger.chargePart(T, '/b/big\nu1', 2, 200);
   const during = ledger.boundary(T);
   ledger.finishUpload(T, '/b/big\nu1', true);
   ledger.acknowledge(T, during);             // began before completion: does not cover the object
   assert.equal(ledger.pending(T), 400);
   ledger.acknowledge(T, ledger.boundary(T));
   assert.equal(ledger.pending(T), 0);
-  ledger.chargePart(T, '/b/x\nu2', 50);
+  ledger.chargePart(T, '/b/x\nu2', 1, 50);
   ledger.finishUpload(T, '/b/x\nu2', false); // aborted
   assert.equal(ledger.pending(T), 0);
+});
+
+test('ledger: abandoned multipart charges expire on their own', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
+  const ledger = createLedger('epoch-a');
+  const T = 'u_aaaaaaaaaaaaaaaa';
+  ledger.chargePart(T, '/b/gone\nu9', 1, 900);
+  t.mock.timers.tick(24 * 3600_000);
+  assert.equal(ledger.pending(T), 900);
+  t.mock.timers.tick(2 * 3600_000);
+  assert.equal(ledger.pending(T), 0); // nothing else had to happen for the allowance to return
 });
 
 test('edge: quota is tracked per tenant across keys, cache refreshes and multipart uploads', async () => {
@@ -250,6 +263,7 @@ test('edge: quota is tracked per tenant across keys, cache refreshes and multipa
   assert.equal(await send(OTHER, 'PUT', '/b/big?uploadId=u1&partNumber=1', 500), 200);
   e.keys.invalidate({ tenant: T, measuredThrough: e.keys.ledger.boundary(T) });
   assert.equal(await send(OTHER, 'PUT', '/b/big?uploadId=u1&partNumber=2', 500), 200);
+  assert.equal(await send(OTHER, 'PUT', '/b/big?uploadId=u1&partNumber=2', 500), 200, 'retrying a part that was already counted is allowed');
   assert.equal(await send(ID, 'PUT', '/b/more', 1), 403);
   assert.equal(await send(OTHER, 'POST', '/b/big?uploadId=u1'), 200, 'completing already-counted parts is allowed');
   assert.equal(e.keys.ledger.pending(T), 1000);
@@ -281,5 +295,27 @@ test('edge: parallel uploads cannot all pass the quota check during the disk che
   const put = (n) => fetch(`${e.url}/b/k${n}`, { method: 'PUT', body: 'x'.repeat(600), headers: e.auth });
   const statuses = (await Promise.all([put(1), put(2)])).map((r) => r.status).sort();
   assert.deepEqual(statuses, [200, 403]);
+  e.close();
+});
+
+test('edge: server-side copies are refused', async () => {
+  let hits = 0;
+  const e = await edgeWith((_req, res) => { hits++; res.end(); });
+  for (const path of ['/b/copy', '/b/copy?uploadId=u1&partNumber=1']) {
+    const response = await fetch(`${e.url}${path}`, { method: 'PUT', headers: { ...e.auth, 'x-amz-copy-source': '/b/original' } });
+    assert.equal(response.status, 501);
+  }
+  assert.equal(hits, 0);
+  e.close();
+});
+
+test('edge: a failed CompleteMultipartUpload can be corrected and retried', async () => {
+  let hits = 0;
+  const e = await edgeWith((req, res) => { hits++; req.resume(); req.on('end', () => { if (hits === 1) { res.writeHead(400); res.end('<Error><Code>InvalidPart</Code></Error>'); } else res.end('<CompleteMultipartUploadResult/>'); }); });
+  const complete = () => fetch(`${e.url}/b/big?uploadId=u7`, { method: 'POST', body: '<x/>', headers: e.auth });
+  assert.equal((await complete()).status, 400);
+  assert.equal((await complete()).status, 200, 'the corrected request must reach the backend');
+  assert.equal((await complete()).status, 200);
+  assert.equal(hits, 2, 'a late retry of the successful completion is answered from memory');
   e.close();
 });

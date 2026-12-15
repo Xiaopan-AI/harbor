@@ -44,6 +44,9 @@ export function decide({ method, headers, url }, id, state, pendingBytes = 0) {
   const completes = method === 'POST' && url.searchParams.has('uploadId') && !url.searchParams.has('partNumber');
   if (addsData && (!state.writable || (!completes && pendingBytes >= state.remainingBytes))) return refuse(403, 'QuotaExceeded', 'Storage is read only: the quota is used up or the account is suspended.');
   if (method === 'PUT') {
+    // A server-side copy creates a full-size object from an empty request, so its size cannot
+    // be checked or counted here.
+    if (headers['x-amz-copy-source'] !== undefined) return refuse(501, 'NotImplemented', 'Server-side copy is not supported. Upload the object again instead.');
     const length = declaredLength(headers);
     if (length === null) return refuse(411, 'MissingContentLength', 'Uploads must declare their size (Content-Length or x-amz-decoded-content-length).');
     if (length > state.remainingBytes - pendingBytes) return refuse(403, 'QuotaExceeded', 'This upload would exceed the storage quota.');
@@ -111,7 +114,12 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
     }
     // From here to the counter updates below nothing awaits: parallel requests cannot all pass
     // the checks before any of them is counted.
-    const pending = (reserved.get(state?.tenant) ?? 0) + (state ? keys.ledger.pending(state.tenant) : 0);
+    const uploadId = url.searchParams.get('uploadId');
+    const uploadKey = uploadId ? `${url.pathname}\n${uploadId}` : null;
+    const partNumber = req.method === 'PUT' && uploadKey ? url.searchParams.get('partNumber') : null;
+    // A retried or replaced part only needs room for what it adds beyond its earlier attempt.
+    const pending = (reserved.get(state?.tenant) ?? 0) + (state ? keys.ledger.pending(state.tenant) : 0)
+      - (state && partNumber ? keys.ledger.partBytes(state.tenant, uploadKey, partNumber) : 0);
     const refusal = decide({ method: req.method, headers: req.headers, url }, id, state, pending);
     if (refusal) return sendError(req, res, refusal);
     if ((inFlight.get(id) ?? 0) >= MAX_CONCURRENT_PER_KEY) return sendError(req, res, refuse(503, 'SlowDown', 'Too many concurrent requests for this access key.'));
@@ -119,9 +127,6 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
 
     const length = req.method === 'PUT' ? declaredLength(req.headers) : 0;
     const tenant = state.tenant;
-    const uploadId = url.searchParams.get('uploadId');
-    const uploadKey = uploadId ? `${url.pathname}\n${uploadId}` : null;
-    const part = req.method === 'PUT' && uploadKey && url.searchParams.has('partNumber');
     inFlight.set(id, (inFlight.get(id) ?? 0) + 1);
     reserved.set(tenant, (reserved.get(tenant) ?? 0) + length);
     const done = (result) => {
@@ -133,7 +138,7 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
       if (result && result.status < 300 && req.method !== 'GET' && req.method !== 'HEAD') {
         activity.wrote(tenant);
         // Counted against the tenant until a storage measurement covers it.
-        if (part) keys.ledger.chargePart(tenant, uploadKey, length);
+        if (partNumber) keys.ledger.chargePart(tenant, uploadKey, partNumber, length);
         else if (req.method === 'PUT') keys.ledger.charge(tenant, length);
         else if (req.method === 'DELETE' && uploadKey) keys.ledger.finishUpload(tenant, uploadKey, false); // aborted
       }
@@ -159,13 +164,17 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
       }
       const outcome = forward(req, res, { capture: true, keepOnDisconnect: true });
       completes.set(key, outcome);
-      outcome.catch(() => {}).finally(() => setTimeout(() => completes.delete(key), COMPLETE_REPLAY_MS).unref());
       try {
         const result = await outcome;
         // S3 can report a failed completion inside a 200 response.
-        if (result.status < 300 && !result.body?.includes('<Error>')) keys.ledger.finishUpload(tenant, uploadKey, true);
+        if (result.status < 300 && !result.body?.includes('<Error>')) {
+          keys.ledger.finishUpload(tenant, uploadKey, true);
+          // Late retries of a finished upload get the same answer for a while.
+          setTimeout(() => completes.delete(key), COMPLETE_REPLAY_MS).unref();
+        } else completes.delete(key); // a failed completion can be corrected and tried again
         return done(result);
       } catch {
+        completes.delete(key);
         done(null);
         if (!res.headersSent) sendError(req, res, refuse(502, 'InternalError', 'The storage backend did not answer.'));
         return;
