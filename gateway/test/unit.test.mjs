@@ -370,3 +370,17 @@ test('edge: a chunked upload declaring zero bytes cannot carry a body', async ()
   assert.equal(stored, false);
   e.close();
 });
+
+test('edge: a chunked batch delete is not held to the upload body cap', async () => {
+  let received = 0;
+  const e = await edgeWith((req, res) => { req.on('data', (c) => { received += c.length; }); req.on('end', () => res.end('<DeleteResult/>')); });
+  const xml = `<Delete>${'<Object><Key>some/object/key</Key></Object>'.repeat(200)}</Delete>`;
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request(`${e.url}/b?delete`, { method: 'POST', headers: e.auth }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject);
+    req.write(xml); req.end(); // no Content-Length: sent with chunked transfer encoding
+  });
+  assert.equal(status, 200);
+  assert.equal(received, Buffer.byteLength(xml));
+  e.close();
+});

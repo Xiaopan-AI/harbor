@@ -188,7 +188,8 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
       }
     }
 
-    const maxBody = bodyCap(req.headers, length);
+    // Only PUT bodies become stored data; the XML of a batch delete is not held to an upload size.
+    const maxBody = req.method === 'PUT' ? bodyCap(req.headers, length) : null;
     try { done(await forward(req, res, { maxBody })); } catch (error) {
       done(null);
       if (!res.headersSent) sendError(req, res, error?.message === 'body exceeds declared size'
