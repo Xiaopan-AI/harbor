@@ -61,8 +61,19 @@ export function createLedger(epoch = randomUUID()) {
   };
 }
 
-export function createKeyCache({ webUrl, token, ttlMs = 60_000, missTtlMs = 10_000, fetchImpl = fetch }) {
+export function createKeyCache({ webUrl, token, ttlMs = 60_000, missTtlMs = 10_000, maxEntries = 10_000, fetchImpl = fetch }) {
   const cache = new Map(); // access key id -> { state, expires }
+  // Anyone can make up access key IDs, so the cache must not grow with them: expired entries are
+  // swept when it is full, and past that the oldest entries go.
+  const remember = (accessKeyId, state) => {
+    cache.delete(accessKeyId);
+    if (cache.size >= maxEntries) {
+      const now = Date.now();
+      for (const [id, entry] of cache) if (entry.expires <= now) cache.delete(id);
+      for (const id of cache.keys()) { if (cache.size < maxEntries) break; cache.delete(id); }
+    }
+    cache.set(accessKeyId, { state, expires: Date.now() + (state ? ttlMs : missTtlMs) });
+  };
   const ledger = createLedger();
   let generation = 0; // bumped by every invalidation
   const lookup = async (accessKeyId) => {
@@ -78,6 +89,7 @@ export function createKeyCache({ webUrl, token, ttlMs = 60_000, missTtlMs = 10_0
   };
   return {
     ledger,
+    get size() { return cache.size; },
     async get(accessKeyId) {
       const hit = cache.get(accessKeyId);
       if (hit && hit.expires > Date.now()) return hit.state;
@@ -87,7 +99,7 @@ export function createKeyCache({ webUrl, token, ttlMs = 60_000, missTtlMs = 10_0
         const asked = generation;
         const state = await lookup(accessKeyId);
         if (asked === generation) {
-          cache.set(accessKeyId, { state, expires: Date.now() + (state ? ttlMs : missTtlMs) });
+          remember(accessKeyId, state);
           return state;
         }
         if (attempt === 2) throw new Error('key state kept changing during lookup');

@@ -340,3 +340,18 @@ test('key cache: a lookup that was in flight during an invalidation is not trust
   assert.equal((await keys.get(ID)).status, 'revoked');
   assert.equal(calls, 2);
 });
+
+test('key cache: made-up access key IDs cannot grow it without bound', async () => {
+  let now = 0;
+  const realNow = Date.now; Date.now = () => now;
+  try {
+    const fetchImpl = async (url) => (url.endsWith(`/${ID}`) ? { status: 200, json: async () => active() } : { status: 404 });
+    const keys = createKeyCache({ webUrl: 'http://web', token: 't', maxEntries: 50, fetchImpl });
+    await keys.get(ID);
+    for (let i = 0; i < 500; i++) { now += 1; await keys.get(`HBRFAKE${String(i).padStart(10, '0')}`); }
+    assert.ok(keys.size <= 50, `cache holds ${keys.size} entries`);
+    now += 20_000; // every miss has expired; the next insert sweeps them
+    for (let i = 0; i < 50; i++) await keys.get(`HBRMORE${String(i).padStart(10, '0')}`);
+    assert.ok(keys.size <= 50);
+  } finally { Date.now = realNow; }
+});
