@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "usage_measuring_since" timestamp with time zone;

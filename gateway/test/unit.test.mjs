@@ -1,0 +1,416 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import net from 'node:net';
+import { generateKeyPairSync } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ConfigError, loadConfig } from '../src/config.mjs';
+import { tokenEquals, unwrap, wrap } from '../src/crypto.mjs';
+import { accessKeyId, bodyCap, createEdge, decide, declaredLength } from '../src/edge.mjs';
+import { createActivity, createKeyCache, createLedger } from '../src/keys.mjs';
+import { rcloneEnv, serveArgs } from '../src/rclone.mjs';
+
+const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048,
+  publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
+const dir = mkdtempSync(join(tmpdir(), 'harbor-unit-'));
+const keyFile = join(dir, 'key.pem');
+writeFileSync(keyFile, privateKey);
+const baseEnv = { HARBOR_WEB_URL: 'http://web:3000', HARBOR_INTERNAL_TOKEN: 'x'.repeat(40), HARBOR_GATEWAY_KEY_FILE: keyFile,
+  HARBOR_PCLOUD_TOKEN: '{"access_token":"synthetic","token_type":"bearer"}' };
+const active = (over = {}) => ({ status: 'active', readOnly: false, tenant: 'u_aaaaaaaaaaaaaaaa', writable: true, remainingBytes: 1000, ...over });
+const request = (method, path, headers = {}) => ({ method, headers, url: new URL(path, 'http://edge.invalid') });
+const ID = 'HBRAAAAAAAAAAAAAAAAA';
+
+test('config: valid pcloud settings load and secrets never appear in errors', () => {
+  const config = loadConfig(baseEnv);
+  assert.equal(config.tenantBase, 'harbor_pcloud:Harbor');
+  const { HARBOR_GATEWAY_KEY_FILE: _file, ...noFile } = baseEnv;
+  assert.equal(loadConfig({ ...noFile, HARBOR_GATEWAY_KEY: privateKey }).privateKey, privateKey);
+  assert.equal(loadConfig({ ...noFile, HARBOR_GATEWAY_KEY: Buffer.from(privateKey).toString('base64') }).privateKey, privateKey);
+  assert.throws(() => loadConfig(noFile), ConfigError);
+  assert.throws(() => loadConfig({ ...baseEnv, HARBOR_PCLOUD_TOKEN: 'not-json-SECRETVALUE' }), (e) => e instanceof ConfigError && !e.message.includes('SECRETVALUE'));
+});
+
+test('config: fails closed on unknown options, short token, bad root, missing key', () => {
+  assert.throws(() => loadConfig({ ...baseEnv, HARBOR_TYPO: '1' }), ConfigError);
+  assert.throws(() => loadConfig({ ...baseEnv, HARBOR_INTERNAL_TOKEN: 'short' }), ConfigError);
+  assert.throws(() => loadConfig({ ...baseEnv, HARBOR_ROOT: '../escape' }), ConfigError);
+  assert.throws(() => loadConfig({ ...baseEnv, HARBOR_GATEWAY_KEY_FILE: join(dir, 'missing.pem') }), ConfigError);
+  assert.throws(() => loadConfig({ ...baseEnv, HARBOR_PCLOUD_HOSTNAME: 'evil.example' }), ConfigError);
+});
+
+test('rclone: ambient RCLONE_ and HARBOR_ variables are dropped; safe flags are fixed', () => {
+  const config = loadConfig(baseEnv);
+  const env = rcloneEnv(config, { PATH: '/bin', RCLONE_RC: 'true', HARBOR_INTERNAL_TOKEN: 'leak' });
+  assert.equal(env.RCLONE_RC, undefined);
+  assert.equal(env.HARBOR_INTERNAL_TOKEN, undefined);
+  assert.equal(env.RCLONE_CONFIG_HARBOR_PCLOUD_TYPE, 'pcloud');
+  const args = serveArgs(config);
+  for (const flag of ['--rc=false', '--vfs-cache-mode=off', '--addr=127.0.0.1:8081']) assert.ok(args.includes(flag), flag);
+});
+
+test('crypto: wrap/unwrap round trip; token comparison', () => {
+  assert.equal(unwrap(privateKey, wrap(publicKey, 'a secret')), 'a secret');
+  assert.ok(tokenEquals('abc', 'abc'));
+  assert.ok(!tokenEquals('abc', 'abd'));
+});
+
+test('edge: access key id from header and from presigned query', () => {
+  const header = request('GET', '/', { authorization: `AWS4-HMAC-SHA256 Credential=${ID}/20261215/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=ab` });
+  assert.equal(accessKeyId(header.headers, header.url), ID);
+  const query = request('GET', `/b/k?X-Amz-Credential=${ID}%2F20261215%2Fus-east-1%2Fs3%2Faws4_request`);
+  assert.equal(accessKeyId(query.headers, query.url), ID);
+  assert.equal(accessKeyId({}, new URL('http://e/')), null);
+  assert.equal(accessKeyId({ authorization: 'AWS4-HMAC-SHA256 Credential=../../etc/20261215/' }, new URL('http://e/')), null);
+});
+
+test('edge decisions', () => {
+  const code = (...args) => decide(...args)?.code ?? null;
+  assert.equal(code(request('GET', '/'), null, null), 'AccessDenied');
+  assert.equal(code(request('GET', '/'), ID, null), 'InvalidAccessKeyId');
+  assert.equal(code(request('GET', '/'), ID, active({ status: 'revoked' })), 'InvalidAccessKeyId');
+  assert.equal(code(request('GET', '/b/k'), ID, active()), null);
+  assert.equal(code(request('PUT', '/b/k', { 'content-length': '10' }), ID, active()), null);
+  // read-only key
+  assert.equal(code(request('GET', '/b/k'), ID, active({ readOnly: true })), null);
+  for (const m of ['PUT', 'POST', 'DELETE']) assert.equal(code(request(m, '/b/k'), ID, active({ readOnly: true })), 'AccessDenied');
+  // over quota or suspended: no new data, but reads and deletes still work
+  const full = active({ writable: false });
+  assert.equal(code(request('PUT', '/b/k'), ID, full), 'QuotaExceeded');
+  assert.equal(code(request('POST', '/b/k?uploads'), ID, full), 'QuotaExceeded');
+  assert.equal(code(request('GET', '/b/k'), ID, full), null);
+  assert.equal(code(request('DELETE', '/b/k'), ID, full), null);
+  assert.equal(code(request('POST', '/b?delete'), ID, full), null);
+  // size pre-check, including uploads already in progress and aws-chunked bodies
+  assert.equal(code(request('PUT', '/b/k', { 'content-length': '1001' }), ID, active()), 'QuotaExceeded');
+  assert.equal(code(request('PUT', '/b/k', { 'content-length': '600' }), ID, active(), 500), 'QuotaExceeded');
+  assert.equal(code(request('POST', '/b/k?uploads'), ID, active(), 1000), 'QuotaExceeded');
+  // a browser form upload stores data from a POST body that is never counted
+  assert.equal(code(request('POST', '/b', { 'content-type': 'multipart/form-data; boundary=x', 'content-length': '10000' }), ID, active()), 'NotImplemented');
+  assert.equal(code(request('POST', '/b?delete'), ID, active(), 1000), null);
+  // parts were already counted, so completing must still be allowed when they used the last byte
+  assert.equal(code(request('POST', '/b/k?uploadId=u1'), ID, active(), 1000), null);
+  assert.equal(code(request('PUT', '/b/k?uploadId=u1&partNumber=2', { 'content-length': '1' }), ID, active(), 1000), 'QuotaExceeded');
+  assert.equal(code(request('POST', '/b/k?uploadId=u1'), ID, active({ writable: false }), 0), 'QuotaExceeded');
+  assert.equal(code(request('PUT', '/b/k', { 'transfer-encoding': 'chunked', 'x-amz-decoded-content-length': '5000' }), ID, active()), 'QuotaExceeded');
+  // a body of unknown size cannot be checked against the quota
+  assert.equal(code(request('PUT', '/b/k', { 'transfer-encoding': 'chunked' }), ID, active()), 'MissingContentLength');
+  assert.equal(code(request('PUT', '/b/k', { 'content-length': 'abc' }), ID, active()), 'MissingContentLength');
+  assert.equal(declaredLength({}), 0); // no body at all, e.g. creating a bucket
+  assert.equal(declaredLength({ 'content-length': '7', 'x-amz-decoded-content-length': '5' }), 7);
+  // presigned lifetime
+  assert.equal(code(request('GET', '/b/k?X-Amz-Expires=604800'), ID, active()), null);
+  assert.equal(code(request('GET', '/b/k?X-Amz-Expires=604801'), ID, active()), 'AuthorizationQueryParametersError');
+  assert.equal(code(request('GET', '/b/k?X-Amz-Expires=abc'), ID, active()), 'AuthorizationQueryParametersError');
+});
+
+test('key cache: caches, strips wrapped secrets, invalidates, fails on web errors', async () => {
+  let calls = 0, status = 200;
+  const fetchImpl = async () => { calls++; return { status, json: async () => ({ ...active(), wrappedSecret: 'never-cache-me' }) }; };
+  const keys = createKeyCache({ webUrl: 'http://web', token: 't', fetchImpl });
+  const state = await keys.get(ID);
+  assert.equal(state.wrappedSecret, undefined);
+  await keys.get(ID);
+  assert.equal(calls, 1);
+  keys.invalidate({ tenant: 'u_aaaaaaaaaaaaaaaa' });
+  await keys.get(ID);
+  assert.equal(calls, 2);
+  keys.invalidate({ accessKeyId: ID });
+  status = 404; assert.equal(await keys.get(ID), null);
+  keys.invalidate({ accessKeyId: ID });
+  status = 500; await assert.rejects(keys.get(ID));
+});
+
+test('activity: batches, and keeps the batch when the web app is down', async () => {
+  const sent = []; let ok = false;
+  const fetchImpl = async (_url, init) => { if (ok) sent.push(JSON.parse(init.body)); return { ok }; };
+  const activity = createActivity({ webUrl: 'http://web', token: 't', intervalMs: 3_600_000, fetchImpl });
+  activity.used(ID); activity.wrote('u_aaaaaaaaaaaaaaaa');
+  await activity.flush();
+  assert.equal(sent.length, 0);
+  ok = true; await activity.stop();
+  assert.deepEqual(sent[0].tenants, ['u_aaaaaaaaaaaaaaaa']);
+  assert.ok(sent[0].keys[ID]);
+});
+
+// Edge against a fake upstream, to exercise proxying without rclone.
+async function edgeWith(upstreamHandler, state = active(), options = {}) {
+  const upstream = http.createServer(upstreamHandler);
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+  const marks = { used: [], wrote: [] };
+  const keys = createKeyCache({ webUrl: 'http://web', token: 't', fetchImpl: async (url) => ({ status: 200, json: async () => ({ ...(typeof state === 'function' ? state(url) : state) }) }) });
+  const edge = createEdge({ keys, ...options, activity: { used: (k) => marks.used.push(k), wrote: (t) => marks.wrote.push(t) },
+    upstreamPort: upstream.address().port, tempDir: dir });
+  await new Promise((r) => edge.listen(0, '127.0.0.1', r));
+  const authFor = (id) => ({ authorization: `AWS4-HMAC-SHA256 Credential=${id}/20261215/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=ab` });
+  const auth = authFor(ID);
+  return { keys, authFor, port: edge.address().port, url: `http://127.0.0.1:${edge.address().port}`, auth, marks, close: () => { edge.close(); upstream.close(); edge.closeAllConnections(); upstream.closeAllConnections(); } };
+}
+
+test('edge: forwards allowed requests unchanged and records activity', async () => {
+  let seen;
+  const e = await edgeWith((req, res) => { seen = req; let n = 0; req.on('data', (c) => { n += c.length; }); req.on('end', () => res.end(`got ${n}`)); });
+  const response = await fetch(`${e.url}/b/k?x=1`, { method: 'PUT', body: 'hello', headers: { ...e.auth, 'x-amz-date': 'd' } });
+  assert.equal(await response.text(), 'got 5');
+  assert.equal(seen.url, '/b/k?x=1');
+  assert.equal(seen.headers.authorization, e.auth.authorization);
+  assert.equal(seen.headers.host, new URL(e.url).host); // Host is signed: it must reach rclone as sent
+  assert.deepEqual(e.marks.wrote, ['u_aaaaaaaaaaaaaaaa']);
+  e.close();
+});
+
+test('edge: refusals never reach the upstream', async () => {
+  let hits = 0;
+  const e = await edgeWith((_req, res) => { hits++; res.end(); }, active({ readOnly: true }));
+  const denied = await fetch(`${e.url}/b/k`, { method: 'PUT', body: 'x', headers: e.auth });
+  assert.equal(denied.status, 403);
+  assert.match(await denied.text(), /<Code>AccessDenied<\/Code>/);
+  assert.equal((await fetch(`${e.url}/b/k`)).status, 403);
+  assert.equal(hits, 0);
+  e.close();
+});
+
+test('edge: a retried CompleteMultipartUpload waits for the first and gets the same answer', async () => {
+  let hits = 0, release;
+  const gate = new Promise((r) => { release = r; });
+  const e = await edgeWith(async (req, res) => { hits++; req.resume(); await gate; res.writeHead(200, { etag: '"abc"' }); res.end('<CompleteMultipartUploadResult/>'); });
+  const complete = () => fetch(`${e.url}/b/big?uploadId=u1`, { method: 'POST', body: '<x/>', headers: e.auth });
+  const first = complete();
+  await new Promise((r) => setTimeout(r, 100));
+  let retryDone = false;
+  const retry = complete().then((r) => { retryDone = true; return r; });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(retryDone, false, 'retry must not be answered while the first call is still running');
+  release();
+  const [a, b] = await Promise.all([first, retry]);
+  assert.equal(a.status, 200);
+  assert.equal(b.status, 200);
+  assert.equal(b.headers.get('etag'), '"abc"');
+  assert.equal(await b.text(), '<CompleteMultipartUploadResult/>');
+  assert.equal(hits, 1, 'the backend must see one complete call');
+  e.close();
+});
+
+test('edge: a malformed request target gets a 400 and the gateway keeps serving', async () => {
+  const e = await edgeWith((_req, res) => res.end('ok'));
+  const reply = await new Promise((resolve, reject) => {
+    const socket = net.connect(e.port, '127.0.0.1', () => socket.write('GET http://[ HTTP/1.1\r\nHost: x\r\n\r\n'));
+    let data = ''; socket.on('data', (c) => { data += c; }); socket.on('close', () => resolve(data)); socket.on('error', reject);
+  });
+  assert.match(reply, /^HTTP\/1\.1 400 /);
+  assert.equal((await fetch(`${e.url}/b/k`, { headers: e.auth })).status, 200);
+  e.close();
+});
+
+test('ledger: acknowledgements are idempotent and never cover later charges', () => {
+  const ledger = createLedger('epoch-a');
+  const T = 'u_aaaaaaaaaaaaaaaa';
+  ledger.charge(T, 600);
+  const first = ledger.boundary(T), second = ledger.boundary(T); // two overlapping measurements
+  ledger.acknowledge(T, first);
+  ledger.charge(T, 400);                                         // uploaded after both began
+  ledger.acknowledge(T, second);                                 // must not clear the new 400
+  assert.equal(ledger.pending(T), 400);
+  ledger.acknowledge(T, first);
+  assert.equal(ledger.pending(T), 400);
+  ledger.acknowledge(T, 'other-epoch:99999');                    // boundary from before a restart
+  ledger.acknowledge(T, 'epoch-a:not-a-number');
+  assert.equal(ledger.pending(T), 400);
+  ledger.acknowledge(T, ledger.boundary(T));
+  assert.equal(ledger.pending(T), 0);
+});
+
+test('ledger: multipart parts stay charged until the upload completes and is measured', () => {
+  const ledger = createLedger('epoch-a');
+  const T = 'u_aaaaaaaaaaaaaaaa';
+  ledger.chargePart(T, '/b/big\nu1', 1, 200);
+  ledger.acknowledge(T, ledger.boundary(T)); // a storage measurement cannot see parts on local disk
+  assert.equal(ledger.pending(T), 200);
+  ledger.chargePart(T, '/b/big\nu1', 1, 200); // the same part again: not charged twice
+  assert.equal(ledger.pending(T), 200);
+  ledger.chargePart(T, '/b/big\nu1', 2, 200);
+  const during = ledger.boundary(T);
+  ledger.finishUpload(T, '/b/big\nu1', true);
+  ledger.acknowledge(T, during);             // began before completion: does not cover the object
+  assert.equal(ledger.pending(T), 400);
+  ledger.acknowledge(T, ledger.boundary(T));
+  assert.equal(ledger.pending(T), 0);
+  ledger.chargePart(T, '/b/x\nu2', 1, 50);
+  ledger.finishUpload(T, '/b/x\nu2', false); // aborted
+  assert.equal(ledger.pending(T), 0);
+});
+
+test('ledger: abandoned multipart charges expire on their own', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
+  const ledger = createLedger('epoch-a');
+  const T = 'u_aaaaaaaaaaaaaaaa';
+  ledger.chargePart(T, '/b/gone\nu9', 1, 900);
+  t.mock.timers.tick(24 * 3600_000);
+  assert.equal(ledger.pending(T), 900);
+  t.mock.timers.tick(2 * 3600_000);
+  assert.equal(ledger.pending(T), 0); // nothing else had to happen for the allowance to return
+});
+
+test('edge: quota is tracked per tenant across keys, cache refreshes and multipart uploads', async () => {
+  const OTHER = 'HBRBBBBBBBBBBBBBBBBB', T = 'u_aaaaaaaaaaaaaaaa';
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end('<ok/>')); });
+  const send = (id, method, path, size = 0) => fetch(`${e.url}${path}`, { method, body: size ? 'x'.repeat(size) : undefined, headers: e.authFor(id) }).then((r) => r.status);
+  assert.equal(await send(ID, 'PUT', '/b/one', 600), 200);
+  assert.equal(await send(OTHER, 'PUT', '/b/two', 600), 403, 'a second key of the same tenant must not get the allowance again');
+  e.keys.invalidate({ accessKeyId: ID }); // cache expiry: the web app still reports the old measurement
+  assert.equal(await send(ID, 'PUT', '/b/two', 600), 403);
+  e.keys.invalidate({ tenant: T, measuredThrough: e.keys.ledger.boundary(T) }); // measured: allowance is back
+  // multipart: parts fill the allowance, a measurement in between must not release them
+  assert.equal(await send(OTHER, 'PUT', '/b/big?uploadId=u1&partNumber=1', 500), 200);
+  e.keys.invalidate({ tenant: T, measuredThrough: e.keys.ledger.boundary(T) });
+  assert.equal(await send(OTHER, 'PUT', '/b/big?uploadId=u1&partNumber=2', 500), 200);
+  assert.equal(await send(OTHER, 'PUT', '/b/big?uploadId=u1&partNumber=2', 500), 200, 'retrying a part that was already counted is allowed');
+  assert.equal(await send(ID, 'PUT', '/b/more', 1), 403);
+  assert.equal(await send(OTHER, 'POST', '/b/big?uploadId=u1'), 200, 'completing already-counted parts is allowed');
+  assert.equal(e.keys.ledger.pending(T), 1000);
+  // an aborted upload gives its bytes back
+  e.keys.invalidate({ tenant: T, measuredThrough: e.keys.ledger.boundary(T) });
+  assert.equal(await send(ID, 'PUT', '/b/tmp?uploadId=u2&partNumber=1', 300), 200);
+  assert.equal(await send(ID, 'DELETE', '/b/tmp?uploadId=u2'), 200);
+  assert.equal(e.keys.ledger.pending(T), 0);
+  e.close();
+});
+
+test('edge: a chunked upload that outgrows its declared size is cut off', async () => {
+  let stored = false;
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => { stored = true; res.end(); }); });
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request(`${e.url}/b/liar`, { method: 'PUT', headers: { ...e.auth, 'x-amz-decoded-content-length': '100' } }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', () => resolve('connection closed'));
+    req.write(Buffer.alloc(64 * 1024)); req.write(Buffer.alloc(64 * 1024)); req.end();
+  });
+  assert.ok(status === 400 || status === 'connection closed', String(status));
+  assert.equal(stored, false);
+  assert.equal(e.keys.ledger.pending('u_aaaaaaaaaaaaaaaa'), 0);
+  e.close();
+});
+
+test('edge: parallel uploads cannot all pass the quota check during the disk check', async () => {
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => setTimeout(() => res.end(), 50)); }, active(),
+    { minFreeBytes: 1, freeBytes: () => new Promise((r) => setTimeout(() => r(1e12), 50)) });
+  const put = (n) => fetch(`${e.url}/b/k${n}`, { method: 'PUT', body: 'x'.repeat(600), headers: e.auth });
+  const statuses = (await Promise.all([put(1), put(2)])).map((r) => r.status).sort();
+  assert.deepEqual(statuses, [200, 403]);
+  e.close();
+});
+
+test('edge: server-side copies are refused', async () => {
+  let hits = 0;
+  const e = await edgeWith((_req, res) => { hits++; res.end(); });
+  for (const path of ['/b/copy', '/b/copy?uploadId=u1&partNumber=1']) {
+    const response = await fetch(`${e.url}${path}`, { method: 'PUT', headers: { ...e.auth, 'x-amz-copy-source': '/b/original' } });
+    assert.equal(response.status, 501);
+  }
+  assert.equal(hits, 0);
+  e.close();
+});
+
+test('edge: a failed CompleteMultipartUpload can be corrected and retried', async () => {
+  let hits = 0;
+  const e = await edgeWith((req, res) => { hits++; req.resume(); req.on('end', () => { if (hits === 1) { res.writeHead(400); res.end('<Error><Code>InvalidPart</Code></Error>'); } else res.end('<CompleteMultipartUploadResult/>'); }); });
+  const complete = () => fetch(`${e.url}/b/big?uploadId=u7`, { method: 'POST', body: '<x/>', headers: e.auth });
+  assert.equal((await complete()).status, 400);
+  assert.equal((await complete()).status, 200, 'the corrected request must reach the backend');
+  assert.equal((await complete()).status, 200);
+  assert.equal(hits, 2, 'a late retry of the successful completion is answered from memory');
+  e.close();
+});
+
+test('key cache: a lookup that was in flight during an invalidation is not trusted', async () => {
+  let calls = 0, release;
+  const answers = [{ ...active() }, { ...active({ status: 'revoked' }) }];
+  const fetchImpl = async () => {
+    const body = answers[Math.min(calls++, 1)];
+    if (calls === 1) await new Promise((r) => { release = r; }); // the first answer is delayed
+    return { status: 200, json: async () => body };
+  };
+  const keys = createKeyCache({ webUrl: 'http://web', token: 't', fetchImpl });
+  const pending = keys.get(ID);
+  await new Promise((r) => setImmediate(r));
+  keys.invalidate({ accessKeyId: ID }); // revoked while the "active" answer is on its way
+  release();
+  assert.equal((await pending).status, 'revoked');
+  assert.equal((await keys.get(ID)).status, 'revoked');
+  assert.equal(calls, 2);
+});
+
+test('key cache: made-up access key IDs cannot grow it without bound', async () => {
+  let now = 0;
+  const realNow = Date.now; Date.now = () => now;
+  try {
+    const fetchImpl = async (url) => (url.endsWith(`/${ID}`) ? { status: 200, json: async () => active() } : { status: 404 });
+    const keys = createKeyCache({ webUrl: 'http://web', token: 't', maxEntries: 50, fetchImpl });
+    await keys.get(ID);
+    for (let i = 0; i < 500; i++) { now += 1; await keys.get(`HBRFAKE${String(i).padStart(10, '0')}`); }
+    assert.ok(keys.size <= 50, `cache holds ${keys.size} entries`);
+    now += 20_000; // every miss has expired; the next insert sweeps them
+    for (let i = 0; i < 50; i++) await keys.get(`HBRMORE${String(i).padStart(10, '0')}`);
+    assert.ok(keys.size <= 50);
+  } finally { Date.now = realNow; }
+});
+
+test('edge: a chunked upload declaring zero bytes cannot carry a body', async () => {
+  assert.equal(bodyCap({ 'content-length': '5' }, 5), null);
+  assert.equal(bodyCap({ 'transfer-encoding': 'chunked' }, 0), 4096);
+  let stored = false;
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => { stored = true; res.end(); }); }, active({ remainingBytes: 1 }));
+  const status = await new Promise((resolve) => {
+    const req = http.request(`${e.url}/b/liar`, { method: 'PUT', headers: { ...e.auth, 'x-amz-decoded-content-length': '0' } }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', () => resolve('connection closed'));
+    req.write(Buffer.alloc(50_000)); req.write(Buffer.alloc(50_000)); req.end();
+  });
+  assert.ok(status === 400 || status === 'connection closed', String(status));
+  assert.equal(stored, false);
+  e.close();
+});
+
+test('edge: a chunked batch delete is not held to the upload body cap', async () => {
+  let received = 0;
+  const e = await edgeWith((req, res) => { req.on('data', (c) => { received += c.length; }); req.on('end', () => res.end('<DeleteResult/>')); });
+  const xml = `<Delete>${'<Object><Key>some/object/key</Key></Object>'.repeat(200)}</Delete>`;
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request(`${e.url}/b?delete`, { method: 'POST', headers: e.auth }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject);
+    req.write(xml); req.end(); // no Content-Length: sent with chunked transfer encoding
+  });
+  assert.equal(status, 200);
+  assert.equal(received, Buffer.byteLength(xml));
+  e.close();
+});
+
+test('edge: a CompleteMultipartUpload whose body never arrived does not block the retry', async () => {
+  let finished = 0;
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => { finished++; res.end('<CompleteMultipartUploadResult/>'); }); });
+  await new Promise((resolve) => {
+    const socket = net.connect(e.port, '127.0.0.1', () => {
+      socket.write(`POST /b/big?uploadId=u8 HTTP/1.1\r\nHost: x\r\nAuthorization: ${e.auth.authorization}\r\nContent-Length: 500\r\n\r\n<partial`);
+      setTimeout(() => { socket.destroy(); setTimeout(resolve, 100); }, 100);
+    });
+  });
+  const retry = await fetch(`${e.url}/b/big?uploadId=u8`, { method: 'POST', body: '<x/>', headers: e.auth, signal: AbortSignal.timeout(5000) });
+  assert.equal(retry.status, 200);
+  assert.equal(finished, 1);
+  e.close();
+});
+
+test('edge: a measurement acknowledged during the disk check does not hand quota out twice', async () => {
+  const T = 'u_aaaaaaaaaaaaaaaa';
+  let remaining = 1000, checks = 0, duringCheck = null;
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end()); }, () => active({ remainingBytes: remaining }),
+    { minFreeBytes: 1, freeBytes: async () => { if (++checks === 2) await duringCheck(); return 1e12; } });
+  const put = (name) => fetch(`${e.url}/b/${name}`, { method: 'PUT', body: 'x'.repeat(600), headers: e.auth }).then((r) => r.status);
+  assert.equal(await put('one'), 200);
+  duringCheck = async () => { // the web app stores the measurement and tells the gateway, mid-request
+    remaining = 400;
+    e.keys.invalidate({ tenant: T, measuredThrough: e.keys.ledger.boundary(T) });
+  };
+  assert.equal(await put('two'), 403);
+  e.close();
+});
