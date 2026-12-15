@@ -87,6 +87,10 @@ test('edge decisions', () => {
   assert.equal(code(request('PUT', '/b/k', { 'content-length': '1001' }), ID, active()), 'QuotaExceeded');
   assert.equal(code(request('PUT', '/b/k', { 'content-length': '600' }), ID, active(), 500), 'QuotaExceeded');
   assert.equal(code(request('POST', '/b/k?uploads'), ID, active(), 1000), 'QuotaExceeded');
+  // parts were already counted, so completing must still be allowed when they used the last byte
+  assert.equal(code(request('POST', '/b/k?uploadId=u1'), ID, active(), 1000), null);
+  assert.equal(code(request('PUT', '/b/k?uploadId=u1&partNumber=2', { 'content-length': '1' }), ID, active(), 1000), 'QuotaExceeded');
+  assert.equal(code(request('POST', '/b/k?uploadId=u1'), ID, active({ writable: false }), 0), 'QuotaExceeded');
   assert.equal(code(request('PUT', '/b/k', { 'content-length': '10', 'x-amz-decoded-content-length': '5000' }), ID, active()), 'QuotaExceeded');
   // presigned lifetime
   assert.equal(code(request('GET', '/b/k?X-Amz-Expires=604800'), ID, active()), null);
@@ -200,8 +204,14 @@ test('edge: quota is tracked per tenant across keys and cache refreshes', async 
   assert.equal((await put(OTHER)).status, 403, 'a second key of the same tenant must not get the allowance again');
   e.keys.invalidate({ accessKeyId: ID }); // e.g. cache expiry: the web app still reports the old measurement
   assert.equal((await put(ID)).status, 403);
-  e.keys.invalidate({ tenant: 'u_aaaaaaaaaaaaaaaa' }); // the web app has measured again
+  e.keys.invalidate({ tenant: 'u_aaaaaaaaaaaaaaaa' }); // cache dropped without a new measurement
+  assert.equal((await put(OTHER)).status, 403);
+  e.keys.invalidate({ tenant: 'u_aaaaaaaaaaaaaaaa', measuredBytes: 600 }); // the web app has measured those 600 bytes
   assert.equal((await put(OTHER)).status, 200);
+  // 600 more are now unmeasured; a measurement that began before them must not clear them
+  e.keys.invalidate({ tenant: 'u_aaaaaaaaaaaaaaaa', measuredBytes: 0 });
+  assert.equal(e.keys.unmeasured('u_aaaaaaaaaaaaaaaa'), 600);
+  assert.equal((await put(ID)).status, 403);
   e.close();
 });
 

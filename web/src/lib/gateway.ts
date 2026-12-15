@@ -16,15 +16,23 @@ async function call<T>(path: string, body: unknown, timeoutMs = 120_000): Promis
 const crypt = (t: Tenant) => ({ tenant: t.tenant, wrappedPassword: t.wrappedPassword, wrappedPassword2: t.wrappedPassword2 });
 
 /** Makes the gateway forget cached key state so a change applies to the next request. */
-export const invalidate = (target: { accessKeyId?: string; tenant?: string }) => call('/invalidate', target, 10_000);
+export const invalidate = (target: { accessKeyId?: string; tenant?: string; measuredBytes?: number }) => call('/invalidate', target, 10_000);
 export const createBucket = (t: Tenant, name: string) => call('/buckets/create', { ...crypt(t), name });
 export const deleteBucket = (t: Tenant, name: string) => call('/buckets/delete', { ...crypt(t), name }, 3_600_000);
 
 /** Measures the tenant's storage and records it; quota decisions use this number. */
 export async function refreshUsage(t: Tenant) {
-  const usage = await call<{ buckets: BucketUsage[]; bytes: number }>('/usage', crypt(t), 3_600_000);
-  await db().update(schema.users).set({ usedBytes: usage.bytes, buckets: usage.buckets, usageMeasuredAt: new Date(), usageDirty: false })
-    .where(eq(schema.users.id, t.id));
-  await invalidate({ tenant: t.tenant });
+  // Clear the dirty flag before measuring: a write reported during or after the measurement sets
+  // it again and is picked up by the next run, instead of being wiped out by this one.
+  const mine = eq(schema.users.id, t.id);
+  await db().update(schema.users).set({ usageDirty: false }).where(mine);
+  let usage: { buckets: BucketUsage[]; bytes: number; unmeasuredAtStart: number };
+  try { usage = await call('/usage', crypt(t), 3_600_000); } catch (error) {
+    await db().update(schema.users).set({ usageDirty: true }).where(mine);
+    throw error;
+  }
+  await db().update(schema.users).set({ usedBytes: usage.bytes, buckets: usage.buckets, usageMeasuredAt: new Date() }).where(mine);
+  // The gateway keeps counting uploads that finished after the measurement began.
+  await invalidate({ tenant: t.tenant, measuredBytes: usage.unmeasuredAtStart });
   return usage;
 }

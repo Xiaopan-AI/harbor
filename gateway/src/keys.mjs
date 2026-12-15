@@ -24,9 +24,14 @@ export function createKeyCache({ webUrl, token, ttlMs = 60_000, missTtlMs = 10_0
     },
     unmeasured: (tenant) => unmeasured.get(tenant) ?? 0,
     uploaded(tenant, bytes) { if (bytes > 0) unmeasured.set(tenant, (unmeasured.get(tenant) ?? 0) + bytes); },
-    // A tenant-wide invalidation means the web app has just stored a fresh measurement.
-    invalidate({ accessKeyId, tenant } = {}) {
-      if (tenant) unmeasured.delete(tenant);
+    forget(tenant) { unmeasured.delete(tenant); },
+    // measuredBytes: how much of the tenant's unmeasured total a new measurement now covers (the
+    // total when that measurement began). Uploads that finished later stay counted.
+    invalidate({ accessKeyId, tenant, measuredBytes } = {}) {
+      if (tenant && Number.isFinite(measuredBytes) && measuredBytes > 0) {
+        const left = (unmeasured.get(tenant) ?? 0) - measuredBytes;
+        if (left > 0) unmeasured.set(tenant, left); else unmeasured.delete(tenant);
+      }
       for (const [id, entry] of cache) {
         if (id === accessKeyId || (tenant && entry.state?.tenant === tenant)) cache.delete(id);
       }

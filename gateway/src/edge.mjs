@@ -28,7 +28,9 @@ export function decide({ method, headers, url }, id, state, pendingBytes = 0) {
   const write = ['PUT', 'POST', 'DELETE', 'PATCH'].includes(method);
   if (write && state.readOnly) return refuse(403, 'AccessDenied', 'This access key is read only.');
   const addsData = method === 'PUT' || (method === 'POST' && !url.searchParams.has('delete'));
-  if (addsData && (!state.writable || pendingBytes >= state.remainingBytes)) return refuse(403, 'QuotaExceeded', 'Storage is read only: the quota is used up or the account is suspended.');
+  // Completing a multipart upload adds nothing beyond its parts, which were already counted.
+  const completes = method === 'POST' && url.searchParams.has('uploadId') && !url.searchParams.has('partNumber');
+  if (addsData && (!state.writable || (!completes && pendingBytes >= state.remainingBytes))) return refuse(403, 'QuotaExceeded', 'Storage is read only: the quota is used up or the account is suspended.');
   if (method === 'PUT') {
     const length = Number(headers['x-amz-decoded-content-length'] ?? headers['content-length'] ?? 0);
     if (length > state.remainingBytes - pendingBytes) return refuse(403, 'QuotaExceeded', 'This upload would exceed the storage quota.');
