@@ -110,16 +110,19 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
     try { url = new URL(req.url, 'http://edge.invalid'); } catch {
       return sendError(req, res, refuse(400, 'InvalidURI', 'The request target could not be parsed.'));
     }
+    // The disk check comes before the key state is read: nothing may await between reading that
+    // state and reserving quota, or a measurement acknowledged in between would pair an old
+    // allowance with a cleared ledger.
+    const upload = req.method === 'PUT' || req.method === 'POST';
+    if (upload && minFreeBytes && await freeBytes().catch(() => Infinity) < minFreeBytes) {
+      return sendError(req, res, refuse(503, 'SlowDown', 'Harbor is temporarily out of upload working space. Retry shortly.'));
+    }
     const id = accessKeyId(req.headers, url);
     let state = null;
     if (id) {
       try { state = await keys.get(id); } catch {
         return sendError(req, res, refuse(503, 'ServiceUnavailable', 'Harbor cannot check access keys right now. Retry shortly.'));
       }
-    }
-    const upload = req.method === 'PUT' || req.method === 'POST';
-    if (upload && minFreeBytes && await freeBytes().catch(() => Infinity) < minFreeBytes) {
-      return sendError(req, res, refuse(503, 'SlowDown', 'Harbor is temporarily out of upload working space. Retry shortly.'));
     }
     // From here to the counter updates below nothing awaits: parallel requests cannot all pass
     // the checks before any of them is counted.

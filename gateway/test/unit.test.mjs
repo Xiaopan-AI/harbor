@@ -399,3 +399,18 @@ test('edge: a CompleteMultipartUpload whose body never arrived does not block th
   assert.equal(finished, 1);
   e.close();
 });
+
+test('edge: a measurement acknowledged during the disk check does not hand quota out twice', async () => {
+  const T = 'u_aaaaaaaaaaaaaaaa';
+  let remaining = 1000, checks = 0, duringCheck = null;
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end()); }, () => active({ remainingBytes: remaining }),
+    { minFreeBytes: 1, freeBytes: async () => { if (++checks === 2) await duringCheck(); return 1e12; } });
+  const put = (name) => fetch(`${e.url}/b/${name}`, { method: 'PUT', body: 'x'.repeat(600), headers: e.auth }).then((r) => r.status);
+  assert.equal(await put('one'), 200);
+  duringCheck = async () => { // the web app stores the measurement and tells the gateway, mid-request
+    remaining = 400;
+    e.keys.invalidate({ tenant: T, measuredThrough: e.keys.ledger.boundary(T) });
+  };
+  assert.equal(await put('two'), 403);
+  e.close();
+});
