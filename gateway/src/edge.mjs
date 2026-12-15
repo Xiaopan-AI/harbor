@@ -99,6 +99,8 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
         req.on('data', (chunk) => { seen += chunk.length; if (seen > maxBody) upstream.destroy(new Error('body exceeds declared size')); });
       }
       req.pipe(upstream);
+      // A request whose body never fully arrived is abandoned, whatever happens to the response.
+      req.on('close', () => { if (!req.complete) upstream.destroy(new Error('client went away mid-request')); });
       if (!keepOnDisconnect) res.on('close', () => { if (!res.writableFinished) upstream.destroy(); });
     });
   }

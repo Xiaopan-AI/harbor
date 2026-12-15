@@ -22,6 +22,10 @@ export async function redeemInvite(_: FormState, form: FormData): Promise<FormSt
   if (user.tenant) redirect('/dashboard');
   const code = String(form.get('code') ?? '').trim().toUpperCase();
   const redeemed = await db().transaction(async (tx) => {
+    // Lock the user first, so two redemptions by the same user run one after the other and the
+    // second sees the storage the first one set up instead of replacing it.
+    const [current] = await tx.select({ tenant: schema.users.tenant }).from(schema.users).where(eq(schema.users.id, user.id)).for('update');
+    if (!current || current.tenant) return 'already' as const;
     // The update succeeds for exactly one caller, so a code cannot be used twice.
     const [invite] = await tx.update(schema.invites).set({ redeemedBy: user.id, redeemedAt: new Date() })
       .where(and(eq(schema.invites.code, code), isNull(schema.invites.redeemedBy))).returning();
@@ -30,6 +34,7 @@ export async function redeemInvite(_: FormState, form: FormData): Promise<FormSt
       .where(eq(schema.users.id, user.id));
     return true;
   });
+  if (redeemed === 'already') redirect('/dashboard');
   if (!redeemed) return { error: 'That code is not valid or has already been used.' };
   await audit(user.id, 'invite.redeem');
   redirect('/dashboard');

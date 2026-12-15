@@ -384,3 +384,18 @@ test('edge: a chunked batch delete is not held to the upload body cap', async ()
   assert.equal(received, Buffer.byteLength(xml));
   e.close();
 });
+
+test('edge: a CompleteMultipartUpload whose body never arrived does not block the retry', async () => {
+  let finished = 0;
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => { finished++; res.end('<CompleteMultipartUploadResult/>'); }); });
+  await new Promise((resolve) => {
+    const socket = net.connect(e.port, '127.0.0.1', () => {
+      socket.write(`POST /b/big?uploadId=u8 HTTP/1.1\r\nHost: x\r\nAuthorization: ${e.auth.authorization}\r\nContent-Length: 500\r\n\r\n<partial`);
+      setTimeout(() => { socket.destroy(); setTimeout(resolve, 100); }, 100);
+    });
+  });
+  const retry = await fetch(`${e.url}/b/big?uploadId=u8`, { method: 'POST', body: '<x/>', headers: e.auth, signal: AbortSignal.timeout(5000) });
+  assert.equal(retry.status, 200);
+  assert.equal(finished, 1);
+  e.close();
+});
