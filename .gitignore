@@ -10,3 +10,4 @@ htmlcov/
 *.conf
 secrets/
 data/
+.DS_Store

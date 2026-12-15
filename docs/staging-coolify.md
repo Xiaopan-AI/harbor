@@ -1,0 +1,184 @@
+# Staging on Coolify
+
+How to stand up a staging copy of the multi-user Harbor on a Coolify host: one Postgres database and two applications, each built from its own Dockerfile. No Docker Compose is used, so both applications can do rolling updates.
+
+Coolify's menu labels change between versions. Where a label below does not match, look for the setting by what it does.
+
+```text
+browser    ──► staging.harbr.one     ──► web      (web/Dockerfile, port 3000) ──► Postgres
+S3 client  ──► s3-staging.harbr.one  ──► gateway  (gateway/Dockerfile, port 8080) ──► pCloud
+                                          ▲  port 8090: private admin listener, web → gateway only
+```
+
+## 0. Before you start
+
+| Need | Value for staging |
+| --- | --- |
+| DNS | `staging.harbr.one` and `s3-staging.harbr.one` pointing at the Coolify host |
+| Storage folder | `harbr-test` in the pCloud account. Staging must not use any other folder. |
+| pCloud | The rclone OAuth token JSON, and the API host (`api.pcloud.com` for this account) |
+| Logto | App ID and app secret of the harbr.one application (ask the owner; do not commit them) |
+| Branch | The branch of this pull request, until it is merged |
+
+In the Logto application, add:
+
+- Redirect URI: `https://staging.harbr.one/callback`
+- Post sign-out redirect URI: `https://staging.harbr.one/`
+
+## 1. Generate the shared secrets
+
+Run these on a trusted machine. Keep the outputs in a password manager; none of them belongs in the repository.
+
+```sh
+# Gateway key pair. The private half goes to the gateway only, the public half to web only.
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out gateway-key.pem
+openssl pkey -in gateway-key.pem -pubout -out gateway-pub.pem
+base64 < gateway-key.pem | tr -d '\n'   # -> HARBOR_GATEWAY_KEY        (gateway)
+base64 < gateway-pub.pem | tr -d '\n'   # -> HARBOR_GATEWAY_PUBLIC_KEY (web)
+
+openssl rand -hex 32                    # -> HARBOR_INTERNAL_TOKEN (same value on gateway and web)
+openssl rand -hex 32                    # -> LOGTO_COOKIE_SECRET   (web)
+```
+
+**Back up `gateway-key.pem` offline.** Every user's storage encryption keys and S3 secrets are wrapped to it. Losing it, or losing the Postgres database, makes all stored data permanently unreadable.
+
+## 2. Postgres
+
+Create a PostgreSQL 17 database resource in the same Coolify project and environment as the two applications. Do not expose it publicly. Note its internal connection URL; it becomes `DATABASE_URL` for web.
+
+Turn on Coolify's scheduled database backups to a destination that is **not** Harbor itself.
+
+## 3. Gateway application
+
+Create an application from this repository.
+
+| Setting | Value |
+| --- | --- |
+| Build pack | Dockerfile |
+| Base directory | `/gateway` |
+| Dockerfile location | `/Dockerfile` |
+| Port exposed | `8080` |
+| Domain | `https://s3-staging.harbr.one` (dedicated hostname at the URL root) |
+| Health check | Use the one in the Dockerfile |
+| Persistent storage | A volume mounted at `/data` (upload working space) |
+| Network alias | `harbor-gateway` (see "Private networking" below) |
+| Stop grace period | 120 seconds or more |
+| Replicas | 1. The gateway cannot run as several replicas. |
+
+Environment variables. Mark every one as **runtime only**, not available at build time:
+
+| Variable | Value |
+| --- | --- |
+| `HARBOR_WEB_URL` | `http://harbor-web:3000` |
+| `HARBOR_INTERNAL_TOKEN` | from step 1 |
+| `HARBOR_GATEWAY_KEY` | base64 of `gateway-key.pem` from step 1 |
+| `HARBOR_PCLOUD_TOKEN` | the rclone OAuth token JSON |
+| `HARBOR_PCLOUD_HOSTNAME` | `api.pcloud.com` |
+| `HARBOR_ROOT` | `harbr-test` |
+| `HARBOR_MIN_FREE_DISK_MB` | `2048` (lower it only if the volume is small) |
+
+Container options (Coolify's custom Docker run options), replacing what Compose used to set:
+
+```text
+--cap-drop=ALL --security-opt=no-new-privileges --pids-limit=256 --memory=1g
+```
+
+Reverse proxy requirements for the S3 hostname:
+
+- Forward requests unchanged. Do not rewrite paths, strip headers, or put a login page in front; S3 signatures cover the Host header and path.
+- No request body size limit and no request buffering.
+- Read and write timeouts of at least one hour. With Traefik v3, the entry point's default read timeout is 60 seconds and will cut large uploads; raise `respondingTimeouts.readTimeout` on the HTTPS entry point. Verify this with the 100 MB test in step 7.
+- Never give port `8090` a domain or publish it.
+
+## 4. Web application
+
+Create a second application from the same repository.
+
+| Setting | Value |
+| --- | --- |
+| Build pack | Dockerfile |
+| Base directory | `/web` |
+| Dockerfile location | `/Dockerfile` |
+| Port exposed | `3000` |
+| Domain | `https://staging.harbr.one` |
+| Health check | Use the one in the Dockerfile |
+| Network alias | `harbor-web` |
+
+The image build runs the type check, the unit tests and the production build; a failing test fails the deployment. The container applies database migrations on start, before serving.
+
+Environment variables, all **runtime only**:
+
+| Variable | Value |
+| --- | --- |
+| `APP_URL` | `https://staging.harbr.one` |
+| `S3_ENDPOINT` | `https://s3-staging.harbr.one` |
+| `DATABASE_URL` | internal URL of the Postgres resource from step 2 |
+| `LOGTO_ENDPOINT` | `https://auth.harbr.one/` |
+| `LOGTO_APP_ID` | from the owner |
+| `LOGTO_APP_SECRET` | from the owner |
+| `LOGTO_COOKIE_SECRET` | from step 1 |
+| `HARBOR_INTERNAL_TOKEN` | from step 1, same value as the gateway |
+| `HARBOR_GATEWAY_ADMIN_URL` | `http://harbor-gateway:8090` |
+| `HARBOR_GATEWAY_PUBLIC_KEY` | base64 of `gateway-pub.pem` from step 1 |
+
+## 5. Private networking
+
+Web and gateway call each other over Coolify's internal Docker network: web calls `harbor-gateway:8090`, the gateway calls `harbor-web:3000`.
+
+- Put both applications in the same project and environment so they share a network.
+- Give each the network alias named above. If your Coolify version has no network-alias setting, enable "Connect to predefined network" on both and use each application's stable container name in `HARBOR_WEB_URL` and `HARBOR_GATEWAY_ADMIN_URL` instead.
+- Check from the web container's terminal: `node -e "fetch('http://harbor-gateway:8090/healthz').then(r=>r.text()).then(console.log)"` should print `{"ok":true}`.
+
+Deploy web first, then the gateway. The gateway starts without web, but it refuses every S3 request (503) until it can look keys up.
+
+## 6. Scheduled task and first invite
+
+Add a scheduled task on the **web** application, every 5 minutes. It re-measures storage for accounts that wrote data:
+
+```sh
+node -e "fetch('http://127.0.0.1:3000/api/internal/cron',{method:'POST',headers:{authorization:'Bearer '+process.env.HARBOR_INTERNAL_TOKEN}}).then(r=>r.text()).then(console.log)"
+```
+
+Create an invite code from the web container's terminal:
+
+```sh
+node scripts/invite.mts 1 "staging test"
+```
+
+## 7. Acceptance checklist
+
+Report each line as pass or fail, with the output for any failure.
+
+1. `https://staging.harbr.one/api/health` returns `{"ok":true}`.
+2. `curl -i https://s3-staging.harbr.one/` returns 403 with an `AccessDenied` XML body.
+3. Sign in at `https://staging.harbr.one`, redeem the invite, and reach the Storage page showing 256 MB.
+4. Create an access key. The secret is shown once; after "I have saved the secret" it cannot be found again anywhere in the dashboard.
+5. Create a bucket named `staging-test` from the dashboard.
+6. With the AWS CLI and that key (`AWS_DEFAULT_REGION=us-east-1`):
+
+   ```sh
+   E="--endpoint-url https://s3-staging.harbr.one"
+   head -c 1000000 /dev/urandom > small.bin && head -c 100000000 /dev/urandom > big.bin
+   aws $E s3 ls                                     # lists staging-test
+   time aws $E s3 cp small.bin s3://staging-test/   # record the time
+   time aws $E s3 cp big.bin s3://staging-test/     # multipart; record the time
+   aws $E s3 cp s3://staging-test/big.bin big.out && cmp big.bin big.out
+   aws $E s3 presign s3://staging-test/small.bin --expires-in 300   # the URL downloads without credentials
+   ```
+
+7. Within 10 minutes the Storage page shows about 101 MB used and 2 objects in `staging-test`.
+8. In pCloud, `harbr-test/u_…/` contains only unreadable (encrypted) folder and file names.
+9. Upload a file larger than the remaining allowance: refused with `QuotaExceeded`.
+10. Create a read-only key: `aws s3 ls` works, `aws s3 cp` to the bucket is refused.
+11. Revoke a key: its next request is refused with `InvalidAccessKeyId`.
+12. Redeploy the gateway while idle, then download `big.bin` again and compare: identical.
+13. Run one real database backup and one restore from Coolify (and from Dokploy if available) using the staging endpoint. This is the open compatibility question: the gateway returns an empty `ETag` for objects it did not upload since its last restart.
+
+Clean up afterwards: delete the test bucket from the dashboard and confirm the tenant folder under `harbr-test` is empty.
+
+## Known limits to keep in mind while testing
+
+- **Multipart uploads and redeploys.** rclone keeps multipart state in memory. A gateway redeploy drains ordinary requests for up to 100 seconds, but an upload that is mid-multipart fails and the client must resend the file. Redeploy the gateway at quiet times.
+- **Two keys, one account.** Each access key has its own 15-second directory cache. A listing or delete through one key can miss an object another key uploaded moments ago.
+- **Not built yet.** Stripe billing, rate limits, a content security policy, transactional email, and account deletion. The Billing page says blocks are not on sale.
+- **Staging data is disposable.** It lives in `harbr-test` under a key pair generated for staging. Generate a fresh key pair and use a different `HARBOR_ROOT` for production.

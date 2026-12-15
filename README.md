@@ -6,6 +6,8 @@ Harbor is an open-source, self-hosted gateway for sending backups to the cloud s
 
 A project by [Xiaopan AI](https://www.xiaopan.ai). Licensed under [MIT](LICENSE).
 
+> **Rewrite in progress.** Harbor is being rebuilt as a multi-user service (per-user access keys, isolated and encrypted storage, a web dashboard). The single-tenant launcher described below has been replaced by `gateway/`; the rest of this page and `docs/` still describe the old launcher and will be rewritten before the next release.
+
 > **Experimental.** Rclone labels `serve s3` experimental, and Harbor inherits its limitations. Local S3/image integration tests do not prove live pCloud connectivity, compatibility with your installed backup clients, or a successful database restore. Pilot it before trusting it with important data; keep an independent recovery copy.
 
 ## Why Harbor?

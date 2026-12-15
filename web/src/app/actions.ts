@@ -1,0 +1,98 @@
+'use server';
+import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
+import { and, count, eq, isNull } from 'drizzle-orm';
+import { signIn, signOut } from '@logto/next/server-actions';
+import { z } from 'zod';
+import { db, schema } from '@/db';
+import { createBucket, deleteBucket, invalidate, refreshUsage } from '@/lib/gateway';
+import { isBucketName, newAccessKeyId, newCryptPassword, newSecretAccessKey, newTenantId } from '@/lib/ids';
+import { audit } from '@/lib/internal';
+import { MAX_KEYS_PER_USER } from '@/lib/quota';
+import { logtoConfig, requireTenant, requireUser } from '@/lib/session';
+import { wrap } from '@/lib/wrap';
+
+export type FormState = { error?: string; created?: { id: string; secret: string; label: string } };
+
+export async function signInAction() { await signIn(logtoConfig()); }
+export async function signOutAction() { await signOut(logtoConfig()); }
+
+export async function redeemInvite(_: FormState, form: FormData): Promise<FormState> {
+  const user = await requireUser();
+  if (user.tenant) redirect('/dashboard');
+  const code = String(form.get('code') ?? '').trim().toUpperCase();
+  const redeemed = await db().transaction(async (tx) => {
+    // The update succeeds for exactly one caller, so a code cannot be used twice.
+    const [invite] = await tx.update(schema.invites).set({ redeemedBy: user.id, redeemedAt: new Date() })
+      .where(and(eq(schema.invites.code, code), isNull(schema.invites.redeemedBy))).returning();
+    if (!invite) return false;
+    await tx.update(schema.users).set({ tenant: newTenantId(), wrappedPassword: wrap(newCryptPassword()), wrappedPassword2: wrap(newCryptPassword()) })
+      .where(eq(schema.users.id, user.id));
+    return true;
+  });
+  if (!redeemed) return { error: 'That code is not valid or has already been used.' };
+  await audit(user.id, 'invite.redeem');
+  redirect('/dashboard');
+}
+
+const NewKey = z.object({
+  label: z.string().trim().min(1, 'Give the key a label.').max(60),
+  readOnly: z.boolean(),
+  expiresInDays: z.union([z.literal(0), z.literal(30), z.literal(90), z.literal(365)]),
+});
+
+export async function createKey(_: FormState, form: FormData): Promise<FormState> {
+  const user = await requireTenant();
+  const input = NewKey.safeParse({ label: form.get('label'), readOnly: form.get('access') === 'read', expiresInDays: Number(form.get('expires') ?? 0) });
+  if (!input.success) return { error: input.error.issues[0].message };
+  const [{ n }] = await db().select({ n: count() }).from(schema.accessKeys)
+    .where(and(eq(schema.accessKeys.userId, user.id), isNull(schema.accessKeys.revokedAt)));
+  if (n >= MAX_KEYS_PER_USER) return { error: `You can have at most ${MAX_KEYS_PER_USER} active keys. Revoke one first.` };
+  const id = newAccessKeyId(), secret = newSecretAccessKey();
+  const { label, readOnly, expiresInDays } = input.data;
+  await db().insert(schema.accessKeys).values({ id, userId: user.id, label, readOnly, wrappedSecret: wrap(secret),
+    expiresAt: expiresInDays ? new Date(Date.now() + expiresInDays * 86_400_000) : null });
+  await audit(user.id, 'key.create', { id, readOnly, expiresInDays });
+  revalidatePath('/keys');
+  return { created: { id, secret, label } }; // the only time the secret leaves the server
+}
+
+export async function revokeKey(form: FormData) {
+  const user = await requireTenant();
+  const id = String(form.get('id') ?? '');
+  const [key] = await db().update(schema.accessKeys).set({ revokedAt: new Date() })
+    .where(and(eq(schema.accessKeys.id, id), eq(schema.accessKeys.userId, user.id), isNull(schema.accessKeys.revokedAt))).returning();
+  if (key) {
+    await invalidate({ accessKeyId: id }); // takes effect on the next request
+    await audit(user.id, 'key.revoke', { id });
+  }
+  revalidatePath('/keys');
+}
+
+export async function createBucketAction(_: FormState, form: FormData): Promise<FormState> {
+  const user = await requireTenant();
+  const name = String(form.get('name') ?? '').trim();
+  if (!isBucketName(name)) return { error: 'Use 3 to 63 lowercase letters, digits and hyphens, starting and ending with a letter or digit.' };
+  if (user.buckets.some((b) => b.name === name)) return { error: 'You already have a bucket with that name.' };
+  try {
+    await createBucket(user, name);
+    await refreshUsage(user);
+  } catch { return { error: 'The bucket could not be created. Try again in a minute.' }; }
+  await audit(user.id, 'bucket.create', { name });
+  revalidatePath('/dashboard');
+  return {};
+}
+
+export async function deleteBucketAction(_: FormState, form: FormData): Promise<FormState> {
+  const user = await requireTenant();
+  const name = String(form.get('name') ?? '');
+  if (!user.buckets.some((b) => b.name === name)) return { error: 'That bucket does not exist.' };
+  if (form.get('confirm') !== name) return { error: 'Type the bucket name exactly to confirm.' };
+  try {
+    await deleteBucket(user, name);
+    await refreshUsage(user);
+  } catch { return { error: 'The bucket could not be deleted. Try again in a minute.' }; }
+  await audit(user.id, 'bucket.delete', { name });
+  revalidatePath('/dashboard');
+  return {};
+}

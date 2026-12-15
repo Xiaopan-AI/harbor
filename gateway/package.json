@@ -1,0 +1,13 @@
+{
+  "name": "harbor-gateway",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/main.mjs serve",
+    "test": "node --test test/unit.test.mjs",
+    "test:integration": "node --test --test-timeout=300000 test/integration.test.mjs"
+  }
+}
