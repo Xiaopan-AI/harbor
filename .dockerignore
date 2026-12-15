@@ -1,0 +1,7 @@
+*
+!Dockerfile
+!harbor.py
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!third_party/
+!third_party/rclone-COPYING

@@ -1,0 +1,30 @@
+services:
+  harbor:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    # Safe standalone default. Route through a TLS proxy for remote clients.
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8080}:8080"
+    volumes:
+      - harbor-work:/data
+    tmpfs:
+      - /run:rw,nosuid,nodev,noexec,size=8m
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 1.0
+    stop_grace_period: 2m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  harbor-work:
