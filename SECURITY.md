@@ -8,8 +8,8 @@ Harbor is early software with no external security audit. Report suspected vulne
 | --- | --- |
 | Another Harbor user | No. Each account's storage is a separate encrypted folder; keys only reach their own account. |
 | The storage provider (pCloud) | No. Contents and file and folder names are encrypted with keys unique to each account. |
-| Someone with a copy of the Postgres database | No. S3 secrets and storage passwords are stored wrapped to the gateway's key. |
-| Someone with the web app's environment | No. The web app holds only the gateway's public key. |
+| Someone with a copy of the Postgres database, such as a leaked backup | No. S3 secrets and storage passwords are stored only wrapped to the gateway's key, which the database does not hold. |
+| Someone who controls the running web app, or can write to the live database | **Yes, indirectly.** They cannot unwrap any existing secret, but they can create a new access key for any account (wrapping a secret of their choice to the gateway's public key) and use it through the gateway. |
 | Whoever controls the gateway host | **Yes.** The gateway holds the private key and sees requests in plaintext after TLS. |
 
 Harbor therefore promises **encryption at rest**, not end-to-end encryption. This is inherent to the S3 protocol: clients send plaintext over TLS, and S3 signatures (SigV4) require the server to hold each secret. Users who need zero-knowledge storage should encrypt before uploading.
@@ -33,6 +33,7 @@ A content security policy, rate limits on the dashboard, re-authentication befor
 
 - Terminate HTTPS at a trusted proxy and keep the S3 hostname's requests unmodified.
 - Keep the gateway private key offline and separately from the database backups; losing either makes stored data unreadable.
+- Protect the web container and write access to the live database as carefully as the gateway: either one can grant access to any account's files (see the table above).
 - Use a storage account dedicated to Harbor: the provider token can reach the whole account, not only `HARBOR_ROOT`.
 - Treat the gateway's `/data` volume as sensitive: multipart uploads are spooled there unencrypted until they complete.
 - Treat logs as sensitive and set a retention period.

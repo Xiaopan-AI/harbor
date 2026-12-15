@@ -60,7 +60,7 @@ browser ──► harbr.one      web (Next.js) ──► Postgres
 S3 client ─► s3.harbr.one ─► gateway: edge proxy ─► rclone serve s3 ─► crypt ─► pCloud
 ```
 
-- **`web/`** — Next.js dashboard and internal API: accounts, invites, access keys, buckets, usage. It stores S3 secrets and per-account encryption passwords only **wrapped** (RSA-OAEP) to the gateway's public key, so the database and the web app alone cannot read them.
+- **`web/`** — Next.js dashboard and internal API: accounts, invites, access keys, buckets, usage. It stores S3 secrets and per-account encryption passwords only **wrapped** (RSA-OAEP) to the gateway's public key, so a copy of the database reveals none of them. (Control of the running web app or the live database is still enough to issue a new key; see [SECURITY.md](SECURITY.md).)
 - **`gateway/`** — one container with rclone and a small Node process. A deny-only edge proxy in front of `rclone serve s3` enforces revocation, read-only keys, quotas, size limits and presign expiry; rclone verifies every signature. An auth proxy unwraps a key's material and points rclone at that account's encrypted folder. A private admin listener lets web create and delete buckets and measure usage.
 - **Postgres** — users, invites, keys, usage and an audit log.
 
