@@ -1,6 +1,7 @@
 'use client';
 import { useActionState, useEffect, useRef, useState } from 'react';
 import { createBucketAction, createKey, deleteBucketAction, redeemInvite, type FormState } from './actions';
+import { showNewKey } from '@/lib/new-key';
 
 const none: FormState = {};
 
@@ -26,10 +27,15 @@ function CopyButton({ value }: { value: string }) {
   );
 }
 
-export function KeyCreator() {
+/** activeIds: the account's unrevoked keys, as the server last rendered them. */
+export function KeyCreator({ activeIds }: { activeIds: string[] }) {
   const [state, action, pending] = useActionState(createKey, none);
   const [dismissed, setDismissed] = useState<string | null>(null);
-  const created = state.created && state.created.id !== dismissed ? state.created : null;
+  // The newest key once it has appeared among the active keys; if it later drops out of that
+  // list it was revoked, and its secret must not stay on screen.
+  const [seen, setSeen] = useState<string | null>(null);
+  if (state.created && seen !== state.created.id && activeIds.includes(state.created.id)) setSeen(state.created.id);
+  const created = state.created && showNewKey(state.created.id, { dismissed, seen, activeIds }) ? state.created : null;
   return (
     <div className="stack">
       {created && (
@@ -47,7 +53,7 @@ export function KeyCreator() {
       )}
       <form action={action} className="panel row" style={{ alignItems: 'flex-end' }}>
         <label htmlFor="key-label" style={{ flex: '1 1 200px' }}>Label
-          <input id="key-label" name="label" type="text" placeholder="coolify-prod" maxLength={60} required />
+          <input id="key-label" name="label" type="text" placeholder="my-server" maxLength={60} required />
         </label>
         <label htmlFor="key-access">Access
           <select id="key-access" name="access" defaultValue="write"><option value="write">Read and write</option><option value="read">Read only</option></select>
@@ -67,7 +73,7 @@ export function NewBucket() {
   return (
     <form action={action} className="row" style={{ alignItems: 'flex-end' }}>
       <label htmlFor="bucket-name">New bucket
-        <input id="bucket-name" name="name" type="text" className="mono" placeholder="database-backups" pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]" required />
+        <input id="bucket-name" name="name" type="text" className="mono" placeholder="my-bucket" pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]" required />
       </label>
       <button className="btn" type="submit" disabled={pending}>{pending ? 'Creating…' : 'Create'}</button>
       {state.error && <p className="error" role="alert" style={{ flex: '1 1 100%' }}>{state.error}</p>}

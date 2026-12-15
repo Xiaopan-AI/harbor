@@ -1,112 +1,75 @@
 # Deployment
 
-Harbor is an experimental single-instance gateway. This guide describes deployment configuration; it is not evidence of a tested live pCloud backup or database restore. Use a dedicated hostname, for example `backups.example.com`, **not a URL subdirectory**.
+Harbor runs as three pieces: the **web** application, the **gateway** application, and a **Postgres** database. Web and gateway are each built from their own Dockerfile, so any platform that builds a Dockerfile from a Git repository works; there is no Compose file, and both applications can do rolling updates.
 
-## Storage layout
+For a complete, tested walkthrough on Coolify, including an acceptance checklist, follow [staging-coolify.md](staging-coolify.md). This page covers what differs in production and how to run it over time. Every variable is described in [configuration.md](configuration.md).
 
-These are paths **inside the container**, not host paths:
-
-| Container path | Setting | Writes / reads | Purpose | Persistent volume? |
-| --- | --- | --- | --- | --- |
-| `/data/tmp` | `HARBOR_TEMP_DIR` | writes / reads | Multipart staging and temporary transfers | Dedicated disk-backed working space recommended; staging is not a recoverable backup queue. |
-| `/data/cache` | `HARBOR_CACHE_DIR` | writes / reads | Rclone cache files | Can share the `/data` working volume; VFS write-back is disabled. |
-| `/run/harbor` | `HARBOR_RUNTIME_DIR` | writes / reads | Private decoded config, only in base64 config mode | No. Small tmpfs recommended; configuration is re-seeded on restart. |
-| `/config/rclone` | `HARBOR_RCLONE_CONFIG_FILE` | reads, backend-dependent writes | Optional operator-supplied generic config | Only for mounted-config mode; keep writable if the backend needs credential refresh. |
-
-Built-in pCloud mode has **no durable local application database or credential file**. Completed backup data lives on pCloud. A persistent `/data` volume provides working capacity, not a guarantee that interrupted uploads can resume. Do not mount `/app` or put your spool in a small memory-backed `/run` mount.
-
-For pCloud multipart uploads the complete object is staged locally before upload to pCloud. Budget disk for the largest simultaneous objects plus headroom. The default multipart limit is four; plain PUT requests are a separate workload. A persistent volume does not automatically impose a disk-size limit or supply additional physical capacity.
-
-## Docker Compose
-
-1. Clone the repository and check out the release/commit you intend to run.
-2. Copy `.env.example` to `.env`, restrict it to your account, and fill in the three required secrets and pCloud region. Keep JSON in single quotes in `.env`.
-3. Review working-disk capacity and the resource limits in `compose.yaml`.
-4. Start and inspect:
-
-```sh
-cp .env.example .env
-chmod 600 .env
-# Edit .env privately before continuing.
-docker compose up -d --build
-docker compose ps
-docker compose logs --tail=50 harbor
-docker compose exec harbor python /app/harbor.py healthcheck
+```text
+browser    ──► harbr.one     ──► web      (web/Dockerfile, port 3000) ──► Postgres
+S3 client  ──► s3.harbr.one  ──► gateway  (gateway/Dockerfile, port 8080) ──► storage provider
+                                  ▲  port 8090: private admin listener, web → gateway only
 ```
 
-The default port is published only to **127.0.0.1**. This is suitable for a host TLS proxy or local testing, not access from another server. For a containerized proxy, attach Harbor and the proxy to a shared private Docker network and route to `harbor:8080`; do not point the proxy at its own localhost.
+## Build settings
 
-The supplied Compose file uses a read-only root filesystem, drops Linux capabilities, enables no-new-privileges, limits resources, and mounts `/data` plus `/run`. It runs one replica. The process inside the image runs as root for volume compatibility; it does not need privileged mode, FUSE, host networking, or the Docker socket. You can use a non-root UID if all writable paths have appropriate permissions.
+| | Web | Gateway |
+| --- | --- | --- |
+| Build context (base directory) | `/web` | `/gateway` |
+| Dockerfile | `Dockerfile` in that directory | `Dockerfile` in that directory |
+| Port | 3000 | 8080 |
+| Volume | none | `/data` (upload working space) |
+| Replicas | 1 or more | **exactly 1** |
+| Stop grace period | default | at least 120 seconds |
 
-## Coolify: Dockerfile application
+There is no Dockerfile at the repository root; a build that fails with `open Dockerfile: no such file or directory` has the wrong base directory.
 
-1. Create an application from the repository. While staging the initial PR, select its feature branch; do not assume `main` contains the application.
-2. Choose the **Dockerfile** build pack, repository root as the build context, and `/Dockerfile` as the Dockerfile.
-3. Set runtime variables `HARBOR_S3_ACCESS_KEY_ID`, `HARBOR_S3_SECRET_ACCESS_KEY`, `HARBOR_PCLOUD_TOKEN`, and the correct `HARBOR_PCLOUD_HOSTNAME`. Leave the other defaults unless needed. Do not expose them as build arguments.
-4. Add persistent working storage at `/data` on a disk large enough for your backups. Optionally mount `/run` as a small tmpfs if your deployment supports it.
-5. Route a dedicated HTTPS hostname to container port **8080**. Do not strip prefixes, rewrite object paths/query strings, or replace the signed Host/Authorization headers.
-6. Use the image's Docker healthcheck. If you separately configure an HTTP healthcheck, unauthenticated `GET /` is expected to return **403**, not 200; configure its expected status accordingly. There is intentionally no unauthenticated `/healthz` route inside the S3 object namespace.
-7. Set proxy upload/body limits and read/write/idle timeouts for your largest backup, including the final pCloud transfer. Keep one instance and avoid replacement during uploads.
-8. Deploy, inspect logs/health, then run the acceptance checklist below. A green healthcheck proves the auth boundary is listening, **not** that pCloud is reachable.
+The web build runs the type check, the unit tests and the production build, so a failing test fails the deployment. The web container applies database migrations before it starts serving, so a rolling update brings its schema change with it. During the rollover the old version runs against the new schema, so a migration must not remove or rename anything the previous version still uses. The migrations so far only add.
 
-No live Coolify resource is created by cloning or building this repository.
+## Production checklist
 
-## Dokploy: Dockerfile application
+Start from a working staging setup, then for production:
 
-1. Add an application from this repository and select the intended branch/commit.
-2. Select a Dockerfile build using the repository root and `Dockerfile`.
-3. Add the same required **runtime** secrets and region settings as above.
-4. Add disk-backed working storage mounted at `/data`.
-5. Add a dedicated domain with HTTPS routing to port **8080**. Keep the full S3 path, query string, Host and Authorization intact. Do not add a browser-login/basic-auth middleware in front of the endpoint.
-6. Retain the Docker healthcheck and configure proxy size/timeouts for large transfers. If using an HTTP check instead, expect unauthenticated `GET /` to return 403.
-7. Keep one replica, deploy, then verify an actual upload and download. Do not change or delete another application's existing S3 destination until Harbor has passed a restore test.
+1. **Fresh secrets.** Generate a new gateway key pair, internal token and cookie secret. Never reuse staging's.
+2. **Own storage root.** Set `HARBOR_ROOT` to a folder no other environment uses, ideally in a storage account used only by Harbor.
+3. **Own database.** A separate Postgres database, not publicly reachable.
+4. **Hostnames.** `APP_URL=https://harbr.one`, `S3_ENDPOINT=https://s3.harbr.one`, and matching redirect URIs in Logto (`https://harbr.one/callback`, `https://harbr.one/`).
+5. **Proxy for the S3 hostname.** No body size limit, no request buffering, no path or header rewriting, read and write timeouts of at least one hour. On Traefik v3, raise the entry point's `respondingTimeouts.readTimeout` (60 seconds by default). Never give port 8090 a domain.
+6. **Container hardening.** Run both containers with `--cap-drop=ALL --security-opt=no-new-privileges` and memory and PID limits; both images already run as an unprivileged user.
+7. **Scheduled task** on the web application every 5 minutes (see [configuration.md](configuration.md#scheduled-usage-measurement)).
+8. **Backups** as below, and one rehearsed restore, before inviting anyone.
+9. **Acceptance.** Run the checklist from [staging-coolify.md](staging-coolify.md#7-acceptance-checklist) against production with a test account, including a real backup and restore from your backup tool.
 
-For platform-managed Compose, adapt the standalone example to your platform's environment-file handling and proxy network. The Dockerfile application path above avoids assumptions about how each platform materializes `.env`.
+## Backups and recovery
 
-## Configure backup clients
+Two things are needed to read any stored file, and losing either one is permanent:
 
-Use these values in the backup tool's S3 destination:
+| What | Why | How |
+| --- | --- | --- |
+| Postgres database | Holds each account's wrapped storage passwords and keys | Scheduled database backups to a destination that is **not** Harbor |
+| Gateway private key | Unwraps them | Stored offline (password manager or sealed storage), never on Harbor |
 
-| Field | Value |
-| --- | --- |
-| Endpoint | Your dedicated `https://backups.example.com` hostname |
-| Access key / secret key | Harbor's S3 credentials, not the pCloud token |
-| Region | `us-east-1` as the client signing region; this is unrelated to pCloud's US/EU region |
-| Bucket | `database-backups` unless changed |
-| Path style | Enabled |
-| Prefix | Optional per-project prefix, such as `production/postgres` |
+The stored files themselves are a single copy at the storage provider. Harbor does not replicate them; say so to users, or add a second copy at the provider level.
 
-The default physical layout is `pCloud / Backups / database-backups / <object-key>`. Harbor initializes the root/bucket before serving, so clients that require a pre-existing bucket can validate it. Additional buckets share the same credential scope. Exact Coolify/Dokploy versions still need live verification.
+Recovery drill: on a fresh host, restore the database, deploy both applications with the same gateway key and `HARBOR_ROOT`, and download an existing object with an existing key.
 
-## Acceptance checklist
+## Updating
 
-- [ ] Anonymous and wrong-key requests fail.
-- [ ] Destination validation and `ListObjectsV2` work from the real backup client.
-- [ ] A small upload can be downloaded with the same checksum.
-- [ ] A representative large backup exercises multipart uploads and fits within working disk.
-- [ ] The completed file is visible through an independent pCloud read.
-- [ ] An acknowledged object can be downloaded after replacing/restarting the gateway.
-- [ ] A database can be restored into an isolated disposable instance.
-- [ ] Failed/late/missing backup alerts and disk/quota alerts work.
-- [ ] Retention deletes only the intended backups; an independent recovery copy exists.
+- **Web** rolls over cleanly.
+- **Gateway:** on stop it refuses new connections and lets requests in flight finish for up to 100 seconds. rclone keeps multipart upload state in memory, so a multipart upload in progress fails and the client resends the file. Update the gateway at quiet times.
+- When a change touches both applications, read its pull request for the order; by default deploy web first.
 
-## Troubleshooting
+## Monitoring
 
-| Symptom | Check |
-| --- | --- |
-| Configuration error before startup | Required variables, credential lengths, token JSON, spelling of `HARBOR_` variables, mutually exclusive `_FILE` settings. Error output deliberately omits secret values. |
-| Provider initialization failure | pCloud token validity, US/EU hostname, connectivity, provider capacity and write permissions. Startup probes suppress raw provider diagnostics to avoid leaking credentials. |
-| Healthy container but failed backup | Health is liveness/auth-boundary only. Check client requests, provider connectivity/quota, disk capacity and alerting. |
-| Signature mismatch | Path-style mode, region, clock synchronization and whether the proxy changed signed headers, path encoding or query parameters. |
-| Container fails platform healthcheck | The S3 root returns 403 without credentials. Use Docker healthcheck or explicitly expect 403; confirm port settings. |
-| Large upload times out | Proxy/body limits, both gateway timeouts, client multipart concurrency, available disk, and pCloud throughput. Increase settings based on measurements. |
-| Disk fills despite caching being off | pCloud multipart staging still needs disk. Lower client concurrency, stagger jobs and provide more working capacity. No automatic filesystem quota is installed. |
-| Read-only multipart request returns a server error | Upstream can accept initiation but reject the part write as read-only. Verify stored data is unchanged; read-only mode is not an IAM policy engine. |
-| External changes do not immediately appear | Wait for `HARBOR_DIR_CACHE_TIME`; avoid multiple writers sharing the namespace. |
-| Files with `.rclone_temp_` prefixes remain | Interrupted uploads can leave upstream temporary objects. Inspect with a trusted direct rclone connection and follow upstream's age-based cleanup guidance. Never delete possibly active uploads. |
+Each container has a health check (`/api/health` on web; the gateway checks that rclone is up and refuses anonymous requests). Also watch:
 
-## Updates and recovery
+- the scheduled task's output (`failed` above 0 means measurements are not landing),
+- free space on the gateway's `/data` volume (uploads are refused below `HARBOR_MIN_FREE_DISK_MB`),
+- free space and token validity at the storage provider,
+- the gateway's logs for 503 responses, which mean it cannot reach web.
 
-Pin the source commit you deploy. Rclone and Python image digests are pinned in the Dockerfile; review and test dependency updates rather than switching blindly to `latest`. Stop accepting new jobs and wait for active uploads before replacing the container. Incomplete multipart sessions are not guaranteed to survive a restart.
+## Operating limits
 
-To rebuild the gateway elsewhere you need the chosen source revision, the provider authorization/configuration, the root path, and the client credentials. To decrypt backups you additionally need their encryption keys. Keep these independently recoverable—not only on the server whose databases you are backing up. Practice restoration without relying on the original Coolify/Dokploy panel.
+- **One gateway replica.** Multipart state and listing caches live in one process.
+- **Shared provider rate limit.** All accounts share `HARBOR_TPSLIMIT` calls per second to the storage provider.
+- **Working disk.** pCloud needs an object's size before upload, so multipart uploads are spooled whole to `/data` first. Size the volume for the largest simultaneous uploads with headroom.
+- **Provider plan size.** A pCloud plan caps total storage; track allocations against it.

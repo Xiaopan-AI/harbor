@@ -18,7 +18,7 @@ export default async function Keys() {
         <h1>Access keys</h1>
         <p className="muted">Every key reaches all of your buckets. Give each server its own so you can revoke one without breaking the others.</p>
       </div>
-      <KeyCreator />
+      <KeyCreator activeIds={keys.map((k) => k.id)} />
       {keys.length > 0 && (
         <div className="table-wrap">
           <table style={{ minWidth: 680 }}>

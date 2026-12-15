@@ -18,7 +18,7 @@ S3 client  ──► s3-staging.harbr.one  ──► gateway  (gateway/Dockerfil
 | Storage folder | `harbr-test` in the pCloud account. Staging must not use any other folder. |
 | pCloud | The rclone OAuth token JSON, and the API host (`api.pcloud.com` for this account) |
 | Logto | App ID and app secret of the harbr.one application (ask the owner; do not commit them) |
-| Branch | The branch of this pull request, until it is merged |
+| Branch | `main` |
 
 In the Logto application, add:
 
@@ -65,6 +65,8 @@ Create an application from this repository.
 | Stop grace period | 120 seconds or more |
 | Replicas | 1. The gateway cannot run as several replicas. |
 
+> There is no Dockerfile at the repository root. If a build fails with `failed to read dockerfile: open Dockerfile: no such file or directory`, the application's **Base directory** is still `/`: set it to `/gateway` (or `/web` for the web application) under the application's General settings, keep **Dockerfile location** at `/Dockerfile` (it is relative to the base directory), save, and redeploy.
+
 Environment variables. Mark every one as **runtime only**, not available at build time:
 
 | Variable | Value |
@@ -77,7 +79,7 @@ Environment variables. Mark every one as **runtime only**, not available at buil
 | `HARBOR_ROOT` | `harbr-test` |
 | `HARBOR_MIN_FREE_DISK_MB` | `2048` (lower it only if the volume is small) |
 
-Container options (Coolify's custom Docker run options), replacing what Compose used to set:
+Container options (Coolify's custom Docker run options):
 
 ```text
 --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=256 --memory=1g
@@ -103,6 +105,8 @@ Create a second application from the same repository.
 | Domain | `https://staging.harbr.one` |
 | Health check | Use the one in the Dockerfile |
 | Network alias | `harbor-web` |
+
+The base directory must be `/web`; see the note under the gateway settings if the build cannot find the Dockerfile.
 
 The image build runs the type check, the unit tests and the production build; a failing test fails the deployment. The container applies database migrations on start, before serving.
 
@@ -179,6 +183,7 @@ Clean up afterwards: delete the test bucket from the dashboard and confirm the t
 ## Known limits to keep in mind while testing
 
 - **Multipart uploads and redeploys.** rclone keeps multipart state in memory. A gateway redeploy drains ordinary requests for up to 100 seconds, but an upload that is mid-multipart fails and the client must resend the file. Redeploy the gateway at quiet times.
+- **Refused on purpose.** Server-side copy (`aws s3 cp`/`mv` between two Harbor paths), browser form uploads, and uploads that do not declare their size. Quota accounting cannot see their size; the client gets 501 or 411.
 - **Two keys, one account.** Each access key has its own 15-second directory cache. A listing or delete through one key can miss an object another key uploaded moments ago.
 - **Not built yet.** Stripe billing, rate limits, a content security policy, transactional email, and account deletion. The Billing page says blocks are not on sale.
 - **Staging data is disposable.** It lives in `harbr-test` under a key pair generated for staging. Generate a fresh key pair and use a different `HARBOR_ROOT` for production.

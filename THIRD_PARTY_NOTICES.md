@@ -1,13 +1,25 @@
 # Third-party notices
 
-Harbor's own source code is licensed under the MIT License in [LICENSE](LICENSE).
+Harbor's own source code is licensed under the MIT License in [LICENSE](LICENSE). Third-party components keep their own licenses; this file does not relicense them.
 
-The runtime image includes **rclone 1.76.1**, distributed under the MIT License:
+## Gateway image
 
-- Source: https://github.com/rclone/rclone/tree/v1.76.1
-- Bundled license: [third_party/rclone-COPYING](third_party/rclone-COPYING), installed in the runtime at `/usr/local/share/licenses/rclone/COPYING`.
-- License: https://github.com/rclone/rclone/blob/v1.76.1/COPYING
+- **rclone 1.76.1**, MIT License. Source: https://github.com/rclone/rclone/tree/v1.76.1. The license is in [gateway/third_party/rclone-COPYING](gateway/third_party/rclone-COPYING) and installed in the image at `/usr/local/share/licenses/rclone/COPYING`. rclone embeds Go dependencies under their own licenses; see its source for the inventory.
+- **Node.js 24** and Debian packages from the `node:24-bookworm-slim` base image, under their own licenses (Debian copyright files are under `/usr/share/doc` in the image).
 
-The Dockerfile copies rclone's executable from its official image. Rclone embeds Go dependencies with their own license notices. Consult the pinned upstream source for its dependency inventory and applicable licenses. This notice does not replace those licenses or relicense upstream work.
+## Web image
 
-The runtime also includes Python and Debian packages under their respective licenses. Their installed license/copyright files remain in the image, including `/usr/share/doc` for Debian packages. Harbor is not affiliated with or endorsed by pCloud, Amazon Web Services, Coolify, or Dokploy.
+Runtime npm dependencies, each with its license file in `node_modules`:
+
+| Package | License |
+| --- | --- |
+| next, react, react-dom | MIT |
+| @logto/next | MIT |
+| drizzle-orm | Apache-2.0 |
+| pg | MIT |
+| zod | MIT |
+| server-only | MIT |
+
+Their transitive dependencies are listed in `web/package-lock.json`. The IBM Plex Sans and IBM Plex Mono fonts are downloaded at build time and served by the app under the SIL Open Font License 1.1. The base image is the same Node.js and Debian image as the gateway's.
+
+Harbor is not affiliated with or endorsed by pCloud, Amazon Web Services, Logto, Coolify or Dokploy.

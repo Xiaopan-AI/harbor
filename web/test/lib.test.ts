@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { showNewKey } from '../src/lib/new-key.ts';
 import assert from 'node:assert/strict';
 import { constants, generateKeyPairSync, privateDecrypt } from 'node:crypto';
 import { isBucketName, newAccessKeyId, newInviteCode, newSecretAccessKey, newTenantId } from '../src/lib/ids.ts';
@@ -56,4 +57,12 @@ test('wrap: only the gateway private key can read it back', () => {
   assert.ok(!wrapped.includes('s3cret'));
   const plain = privateDecrypt({ key: privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' }, Buffer.from(wrapped, 'base64'));
   assert.equal(plain.toString(), 's3cret');
+});
+
+test('new key panel: hidden once dismissed or once the key is revoked', () => {
+  const id = 'HBRAAAAAAAAAAAAAAAAA';
+  assert.equal(showNewKey(id, { dismissed: null, seen: null, activeIds: [] }), true, 'shown before the list refreshes');
+  assert.equal(showNewKey(id, { dismissed: null, seen: id, activeIds: [id, 'HBROTHER'] }), true);
+  assert.equal(showNewKey(id, { dismissed: id, seen: id, activeIds: [id] }), false, 'dismissed');
+  assert.equal(showNewKey(id, { dismissed: null, seen: id, activeIds: ['HBROTHER'] }), false, 'revoked');
 });
