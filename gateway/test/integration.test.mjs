@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { createHash, createHmac, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { wrap } from '../src/crypto.mjs';
@@ -79,6 +79,8 @@ async function admin(path, body) {
 }
 const A = 'u_aaaaaaaaaaaaaaaa';
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
+// The container's user owns what it writes, so look at the backend from inside the container.
+const stored = (path) => docker('exec', container, 'find', `/store/${path}`, '-mindepth', '1').split('\n').filter(Boolean);
 
 before(async () => {
   await new Promise((r) => web.listen(0, '0.0.0.0', r));
@@ -100,7 +102,7 @@ before(async () => {
   throw new Error(`gateway did not become healthy:\n${docker('logs', container)}`);
 });
 after(() => {
-  if (container) { try { docker('rm', '-f', container); } catch {} }
+  if (container) { try { docker('exec', '-u', '0', container, 'chmod', '-R', 'a+rwX', '/store', '/data'); } catch {} try { docker('rm', '-f', container); } catch {} }
   web.close();
   if (dir) rmSync(dir, { recursive: true, force: true });
 });
@@ -133,7 +135,7 @@ test('two keys of one tenant share data; another tenant cannot reach it', async 
 });
 
 test('bucket and object names are encrypted on the backend', () => {
-  const names = readdirSync(join(dir, 'store', 'Harbor', A), { recursive: true }).map(String);
+  const names = stored(`Harbor/${A}`);
   assert.ok(names.length >= 2);
   for (const n of names) assert.doesNotMatch(n, /backups|dump/);
 });
@@ -198,5 +200,5 @@ test('bucket delete and tenant purge remove data', async () => {
   assert.equal((await admin('/buckets/delete', { tenant: A, ...tenants[A], name: 'backups' })).status, 200);
   assert.deepEqual((await admin('/usage', { tenant: A, ...tenants[A] })).body.buckets, []);
   assert.equal((await admin('/tenants/purge', { tenant: A })).status, 200);
-  assert.ok(!readdirSync(join(dir, 'store', 'Harbor')).includes(A));
+  assert.ok(!stored('Harbor').some((path) => path.includes(A)));
 });
