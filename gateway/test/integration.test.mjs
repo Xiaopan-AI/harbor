@@ -193,7 +193,9 @@ test('usage reports per-bucket size and object count', async () => {
   assert.deepEqual(usage.body.buckets, [{ name: 'backups', bytes: 12, objects: 1 }]);
   assert.equal(usage.body.bytes, 12);
   const empty = await admin('/usage', { tenant: 'u_cccccccccccccccc', ...tenants[A] });
-  assert.deepEqual(empty.body, { buckets: [], bytes: 0, unmeasuredAtStart: 0 });
+  assert.deepEqual(empty.body.buckets, []);
+  assert.equal(empty.body.bytes, 0);
+  assert.match(empty.body.measuredThrough, /^[0-9a-f-]{36}:0$/);
 });
 
 test('bucket delete and tenant purge remove data', async () => {

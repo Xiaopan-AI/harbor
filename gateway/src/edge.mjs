@@ -16,6 +16,18 @@ export function accessKeyId(headers, url) {
 
 const refuse = (status, code, message) => ({ status, code, message });
 
+// Bytes a PUT will add, for quota. Content-Length when there is one (for aws-chunked bodies it is
+// slightly above the payload size, which errs on the safe side); otherwise the declared payload
+// size of a chunked-transfer upload. null: a body of unknown size.
+export function declaredLength(headers) {
+  for (const name of ['content-length', 'x-amz-decoded-content-length']) {
+    if (headers[name] !== undefined) return /^\d+$/.test(headers[name]) ? Number(headers[name]) : null;
+  }
+  return headers['transfer-encoding'] ? null : 0;
+}
+// A chunked-transfer body may not exceed its declared payload size plus aws-chunked framing.
+const bodyCap = (headers, length) => (headers['content-length'] === undefined && length ? Math.ceil(length * 1.02) + 16 * 1024 : 0);
+
 // Pure decision: returns null to let the request through, or the refusal to send.
 // pendingBytes: uploads in progress plus uploads finished since the last usage measurement.
 export function decide({ method, headers, url }, id, state, pendingBytes = 0) {
@@ -32,7 +44,8 @@ export function decide({ method, headers, url }, id, state, pendingBytes = 0) {
   const completes = method === 'POST' && url.searchParams.has('uploadId') && !url.searchParams.has('partNumber');
   if (addsData && (!state.writable || (!completes && pendingBytes >= state.remainingBytes))) return refuse(403, 'QuotaExceeded', 'Storage is read only: the quota is used up or the account is suspended.');
   if (method === 'PUT') {
-    const length = Number(headers['x-amz-decoded-content-length'] ?? headers['content-length'] ?? 0);
+    const length = declaredLength(headers);
+    if (length === null) return refuse(411, 'MissingContentLength', 'Uploads must declare their size (Content-Length or x-amz-decoded-content-length).');
     if (length > state.remainingBytes - pendingBytes) return refuse(403, 'QuotaExceeded', 'This upload would exceed the storage quota.');
   }
   return null;
@@ -53,7 +66,7 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
   freeBytes ??= async () => { const s = await statfs(tempDir); return s.bavail * s.bsize; };
 
   // Forwards the request unchanged (the Host header is part of the signature).
-  function forward(req, res, { capture = false, keepOnDisconnect = false } = {}) {
+  function forward(req, res, { capture = false, keepOnDisconnect = false, maxBody = 0 } = {}) {
     return new Promise((resolve, reject) => {
       const headers = { ...req.headers };
       delete headers.expect; // already answered by this listener
@@ -71,6 +84,10 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
         up.on('error', reject);
       });
       upstream.on('error', reject);
+      if (maxBody) { // stop a body that outgrows what it declared; nothing is stored
+        let seen = 0;
+        req.on('data', (chunk) => { seen += chunk.length; if (seen > maxBody) upstream.destroy(new Error('body exceeds declared size')); });
+      }
       req.pipe(upstream);
       if (!keepOnDisconnect) res.on('close', () => { if (!res.writableFinished) upstream.destroy(); });
     });
@@ -94,14 +111,17 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
     }
     // From here to the counter updates below nothing awaits: parallel requests cannot all pass
     // the checks before any of them is counted.
-    const pending = (reserved.get(state?.tenant) ?? 0) + (state ? keys.unmeasured(state.tenant) : 0);
+    const pending = (reserved.get(state?.tenant) ?? 0) + (state ? keys.ledger.pending(state.tenant) : 0);
     const refusal = decide({ method: req.method, headers: req.headers, url }, id, state, pending);
     if (refusal) return sendError(req, res, refusal);
     if ((inFlight.get(id) ?? 0) >= MAX_CONCURRENT_PER_KEY) return sendError(req, res, refuse(503, 'SlowDown', 'Too many concurrent requests for this access key.'));
     if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();
 
-    const length = req.method === 'PUT' ? Number(req.headers['x-amz-decoded-content-length'] ?? req.headers['content-length'] ?? 0) : 0;
+    const length = req.method === 'PUT' ? declaredLength(req.headers) : 0;
     const tenant = state.tenant;
+    const uploadId = url.searchParams.get('uploadId');
+    const uploadKey = uploadId ? `${url.pathname}\n${uploadId}` : null;
+    const part = req.method === 'PUT' && uploadKey && url.searchParams.has('partNumber');
     inFlight.set(id, (inFlight.get(id) ?? 0) + 1);
     reserved.set(tenant, (reserved.get(tenant) ?? 0) + length);
     const done = (result) => {
@@ -112,16 +132,18 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
       activity.used(id);
       if (result && result.status < 300 && req.method !== 'GET' && req.method !== 'HEAD') {
         activity.wrote(tenant);
-        keys.uploaded(tenant, length); // counts against the tenant until the next measurement
+        // Counted against the tenant until a storage measurement covers it.
+        if (part) keys.ledger.chargePart(tenant, uploadKey, length);
+        else if (req.method === 'PUT') keys.ledger.charge(tenant, length);
+        else if (req.method === 'DELETE' && uploadKey) keys.ledger.finishUpload(tenant, uploadKey, false); // aborted
       }
     };
 
     // CompleteMultipartUpload blocks while rclone pushes the object to the backend. Clients
     // retry after their read timeout; a retry must wait for the first call's real outcome
     // instead of being told "done" while the object is still in transit.
-    const uploadId = url.searchParams.get('uploadId');
-    if (req.method === 'POST' && uploadId && !url.searchParams.has('partNumber')) {
-      const key = `${tenant}\n${url.pathname}\n${uploadId}`;
+    if (req.method === 'POST' && uploadKey && !url.searchParams.has('partNumber')) {
+      const key = `${tenant}\n${uploadKey}`;
       const first = completes.get(key);
       if (first) {
         req.resume();
@@ -138,16 +160,24 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
       const outcome = forward(req, res, { capture: true, keepOnDisconnect: true });
       completes.set(key, outcome);
       outcome.catch(() => {}).finally(() => setTimeout(() => completes.delete(key), COMPLETE_REPLAY_MS).unref());
-      try { return done(await outcome); } catch {
+      try {
+        const result = await outcome;
+        // S3 can report a failed completion inside a 200 response.
+        if (result.status < 300 && !result.body?.includes('<Error>')) keys.ledger.finishUpload(tenant, uploadKey, true);
+        return done(result);
+      } catch {
         done(null);
         if (!res.headersSent) sendError(req, res, refuse(502, 'InternalError', 'The storage backend did not answer.'));
         return;
       }
     }
 
-    try { done(await forward(req, res)); } catch {
+    const maxBody = bodyCap(req.headers, length);
+    try { done(await forward(req, res, { maxBody })); } catch (error) {
       done(null);
-      if (!res.headersSent) sendError(req, res, refuse(502, 'InternalError', 'The storage backend did not answer.'));
+      if (!res.headersSent) sendError(req, res, error?.message === 'body exceeds declared size'
+        ? refuse(400, 'EntityTooLarge', 'The upload was larger than the size it declared.')
+        : refuse(502, 'InternalError', 'The storage backend did not answer.'));
       else res.destroy();
     }
   }

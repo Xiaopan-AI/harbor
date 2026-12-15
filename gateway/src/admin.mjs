@@ -36,7 +36,7 @@ export function createAdmin({ config, keys }) {
     // Also removes multipart debris left by interrupted uploads, which would count against quota.
     'POST /usage': async (body) => {
       const env = cryptEnv(body);
-      const unmeasuredAtStart = keys.unmeasured(body.tenant); // uploads finishing from here on are not in this measurement
+      const measuredThrough = keys.ledger.boundary(body.tenant); // charges made from here on are not in this measurement
       await run(config, ['delete', 'harbor_tenant:', '--include', '.rclone_temp_*', '--min-age', '48h'], env, 3_600_000);
       const listing = await run(config, ['lsjson', 'harbor_tenant:', '--dirs-only'], env);
       // Exit code 3 is rclone's "directory not found": a tenant that has stored nothing yet. Any
@@ -48,13 +48,13 @@ export function createAdmin({ config, keys }) {
         const size = JSON.parse((await ok(await run(config, ['size', `harbor_tenant:${name}`, '--json'], env, 3_600_000))).stdout);
         buckets.push({ name, bytes: size.bytes, objects: size.count });
       }
-      return { buckets, bytes: buckets.reduce((sum, b) => sum + b.bytes, 0), unmeasuredAtStart };
+      return { buckets, bytes: buckets.reduce((sum, b) => sum + b.bytes, 0), measuredThrough };
     },
     'POST /tenants/purge': async (body) => {
       const result = await run(config, ['purge', `${config.tenantBase}/${need(TENANT, body.tenant, 'tenant')}`], rcloneEnv(config), 3_600_000);
       if (result.code !== 0 && !/not found/i.test(result.stderr)) throw new Error(`rclone exited ${result.code}`);
       keys.invalidate({ tenant: body.tenant });
-      keys.forget(body.tenant);
+      keys.ledger.forget(body.tenant);
       return {};
     },
   };

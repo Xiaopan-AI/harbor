@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigError, loadConfig } from '../src/config.mjs';
 import { tokenEquals, unwrap, wrap } from '../src/crypto.mjs';
-import { accessKeyId, createEdge, decide } from '../src/edge.mjs';
-import { createActivity, createKeyCache } from '../src/keys.mjs';
+import { accessKeyId, createEdge, decide, declaredLength } from '../src/edge.mjs';
+import { createActivity, createKeyCache, createLedger } from '../src/keys.mjs';
 import { rcloneEnv, serveArgs } from '../src/rclone.mjs';
 
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048,
@@ -91,7 +91,12 @@ test('edge decisions', () => {
   assert.equal(code(request('POST', '/b/k?uploadId=u1'), ID, active(), 1000), null);
   assert.equal(code(request('PUT', '/b/k?uploadId=u1&partNumber=2', { 'content-length': '1' }), ID, active(), 1000), 'QuotaExceeded');
   assert.equal(code(request('POST', '/b/k?uploadId=u1'), ID, active({ writable: false }), 0), 'QuotaExceeded');
-  assert.equal(code(request('PUT', '/b/k', { 'content-length': '10', 'x-amz-decoded-content-length': '5000' }), ID, active()), 'QuotaExceeded');
+  assert.equal(code(request('PUT', '/b/k', { 'transfer-encoding': 'chunked', 'x-amz-decoded-content-length': '5000' }), ID, active()), 'QuotaExceeded');
+  // a body of unknown size cannot be checked against the quota
+  assert.equal(code(request('PUT', '/b/k', { 'transfer-encoding': 'chunked' }), ID, active()), 'MissingContentLength');
+  assert.equal(code(request('PUT', '/b/k', { 'content-length': 'abc' }), ID, active()), 'MissingContentLength');
+  assert.equal(declaredLength({}), 0); // no body at all, e.g. creating a bucket
+  assert.equal(declaredLength({ 'content-length': '7', 'x-amz-decoded-content-length': '5' }), 7);
   // presigned lifetime
   assert.equal(code(request('GET', '/b/k?X-Amz-Expires=604800'), ID, active()), null);
   assert.equal(code(request('GET', '/b/k?X-Amz-Expires=604801'), ID, active()), 'AuthorizationQueryParametersError');
@@ -196,22 +201,77 @@ test('edge: a malformed request target gets a 400 and the gateway keeps serving'
   e.close();
 });
 
-test('edge: quota is tracked per tenant across keys and cache refreshes', async () => {
-  const OTHER = 'HBRBBBBBBBBBBBBBBBBB';
-  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end()); });
-  const put = (id) => fetch(`${e.url}/b/k-${id}`, { method: 'PUT', body: 'x'.repeat(600), headers: e.authFor(id) });
-  assert.equal((await put(ID)).status, 200);
-  assert.equal((await put(OTHER)).status, 403, 'a second key of the same tenant must not get the allowance again');
-  e.keys.invalidate({ accessKeyId: ID }); // e.g. cache expiry: the web app still reports the old measurement
-  assert.equal((await put(ID)).status, 403);
-  e.keys.invalidate({ tenant: 'u_aaaaaaaaaaaaaaaa' }); // cache dropped without a new measurement
-  assert.equal((await put(OTHER)).status, 403);
-  e.keys.invalidate({ tenant: 'u_aaaaaaaaaaaaaaaa', measuredBytes: 600 }); // the web app has measured those 600 bytes
-  assert.equal((await put(OTHER)).status, 200);
-  // 600 more are now unmeasured; a measurement that began before them must not clear them
-  e.keys.invalidate({ tenant: 'u_aaaaaaaaaaaaaaaa', measuredBytes: 0 });
-  assert.equal(e.keys.unmeasured('u_aaaaaaaaaaaaaaaa'), 600);
-  assert.equal((await put(ID)).status, 403);
+test('ledger: acknowledgements are idempotent and never cover later charges', () => {
+  const ledger = createLedger('epoch-a');
+  const T = 'u_aaaaaaaaaaaaaaaa';
+  ledger.charge(T, 600);
+  const first = ledger.boundary(T), second = ledger.boundary(T); // two overlapping measurements
+  ledger.acknowledge(T, first);
+  ledger.charge(T, 400);                                         // uploaded after both began
+  ledger.acknowledge(T, second);                                 // must not clear the new 400
+  assert.equal(ledger.pending(T), 400);
+  ledger.acknowledge(T, first);
+  assert.equal(ledger.pending(T), 400);
+  ledger.acknowledge(T, 'other-epoch:99999');                    // boundary from before a restart
+  ledger.acknowledge(T, 'epoch-a:not-a-number');
+  assert.equal(ledger.pending(T), 400);
+  ledger.acknowledge(T, ledger.boundary(T));
+  assert.equal(ledger.pending(T), 0);
+});
+
+test('ledger: multipart parts stay charged until the upload completes and is measured', () => {
+  const ledger = createLedger('epoch-a');
+  const T = 'u_aaaaaaaaaaaaaaaa';
+  ledger.chargePart(T, '/b/big\nu1', 200);
+  ledger.acknowledge(T, ledger.boundary(T)); // a storage measurement cannot see parts on local disk
+  assert.equal(ledger.pending(T), 200);
+  ledger.chargePart(T, '/b/big\nu1', 200);
+  const during = ledger.boundary(T);
+  ledger.finishUpload(T, '/b/big\nu1', true);
+  ledger.acknowledge(T, during);             // began before completion: does not cover the object
+  assert.equal(ledger.pending(T), 400);
+  ledger.acknowledge(T, ledger.boundary(T));
+  assert.equal(ledger.pending(T), 0);
+  ledger.chargePart(T, '/b/x\nu2', 50);
+  ledger.finishUpload(T, '/b/x\nu2', false); // aborted
+  assert.equal(ledger.pending(T), 0);
+});
+
+test('edge: quota is tracked per tenant across keys, cache refreshes and multipart uploads', async () => {
+  const OTHER = 'HBRBBBBBBBBBBBBBBBBB', T = 'u_aaaaaaaaaaaaaaaa';
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end('<ok/>')); });
+  const send = (id, method, path, size = 0) => fetch(`${e.url}${path}`, { method, body: size ? 'x'.repeat(size) : undefined, headers: e.authFor(id) }).then((r) => r.status);
+  assert.equal(await send(ID, 'PUT', '/b/one', 600), 200);
+  assert.equal(await send(OTHER, 'PUT', '/b/two', 600), 403, 'a second key of the same tenant must not get the allowance again');
+  e.keys.invalidate({ accessKeyId: ID }); // cache expiry: the web app still reports the old measurement
+  assert.equal(await send(ID, 'PUT', '/b/two', 600), 403);
+  e.keys.invalidate({ tenant: T, measuredThrough: e.keys.ledger.boundary(T) }); // measured: allowance is back
+  // multipart: parts fill the allowance, a measurement in between must not release them
+  assert.equal(await send(OTHER, 'PUT', '/b/big?uploadId=u1&partNumber=1', 500), 200);
+  e.keys.invalidate({ tenant: T, measuredThrough: e.keys.ledger.boundary(T) });
+  assert.equal(await send(OTHER, 'PUT', '/b/big?uploadId=u1&partNumber=2', 500), 200);
+  assert.equal(await send(ID, 'PUT', '/b/more', 1), 403);
+  assert.equal(await send(OTHER, 'POST', '/b/big?uploadId=u1'), 200, 'completing already-counted parts is allowed');
+  assert.equal(e.keys.ledger.pending(T), 1000);
+  // an aborted upload gives its bytes back
+  e.keys.invalidate({ tenant: T, measuredThrough: e.keys.ledger.boundary(T) });
+  assert.equal(await send(ID, 'PUT', '/b/tmp?uploadId=u2&partNumber=1', 300), 200);
+  assert.equal(await send(ID, 'DELETE', '/b/tmp?uploadId=u2'), 200);
+  assert.equal(e.keys.ledger.pending(T), 0);
+  e.close();
+});
+
+test('edge: a chunked upload that outgrows its declared size is cut off', async () => {
+  let stored = false;
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => { stored = true; res.end(); }); });
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request(`${e.url}/b/liar`, { method: 'PUT', headers: { ...e.auth, 'x-amz-decoded-content-length': '100' } }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', () => resolve('connection closed'));
+    req.write(Buffer.alloc(64 * 1024)); req.write(Buffer.alloc(64 * 1024)); req.end();
+  });
+  assert.ok(status === 400 || status === 'connection closed', String(status));
+  assert.equal(stored, false);
+  assert.equal(e.keys.ledger.pending('u_aaaaaaaaaaaaaaaa'), 0);
   e.close();
 });
 

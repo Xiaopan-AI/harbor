@@ -1,5 +1,5 @@
 import 'server-only';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull, lt, or } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import type { BucketUsage } from '@/db/schema';
 import { env } from './env';
@@ -16,7 +16,7 @@ async function call<T>(path: string, body: unknown, timeoutMs = 120_000): Promis
 const crypt = (t: Tenant) => ({ tenant: t.tenant, wrappedPassword: t.wrappedPassword, wrappedPassword2: t.wrappedPassword2 });
 
 /** Makes the gateway forget cached key state so a change applies to the next request. */
-export const invalidate = (target: { accessKeyId?: string; tenant?: string; measuredBytes?: number }) => call('/invalidate', target, 10_000);
+export const invalidate = (target: { accessKeyId?: string; tenant?: string; measuredThrough?: string }) => call('/invalidate', target, 10_000);
 export const createBucket = (t: Tenant, name: string) => call('/buckets/create', { ...crypt(t), name });
 export const deleteBucket = (t: Tenant, name: string) => call('/buckets/delete', { ...crypt(t), name }, 3_600_000);
 
@@ -25,14 +25,17 @@ export async function refreshUsage(t: Tenant) {
   // Clear the dirty flag before measuring: a write reported during or after the measurement sets
   // it again and is picked up by the next run, instead of being wiped out by this one.
   const mine = eq(schema.users.id, t.id);
+  const startedAt = new Date();
   await db().update(schema.users).set({ usageDirty: false }).where(mine);
-  let usage: { buckets: BucketUsage[]; bytes: number; unmeasuredAtStart: number };
+  let usage: { buckets: BucketUsage[]; bytes: number; measuredThrough: string };
   try { usage = await call('/usage', crypt(t), 3_600_000); } catch (error) {
     await db().update(schema.users).set({ usageDirty: true }).where(mine);
     throw error;
   }
-  await db().update(schema.users).set({ usedBytes: usage.bytes, buckets: usage.buckets, usageMeasuredAt: new Date() }).where(mine);
-  // The gateway keeps counting uploads that finished after the measurement began.
-  await invalidate({ tenant: t.tenant, measuredBytes: usage.unmeasuredAtStart });
+  // Measurements can overlap (a bucket action and the scheduler): only a newer one is stored.
+  const stored = await db().update(schema.users).set({ usedBytes: usage.bytes, buckets: usage.buckets, usageMeasuredAt: startedAt })
+    .where(and(mine, or(isNull(schema.users.usageMeasuredAt), lt(schema.users.usageMeasuredAt, startedAt)))).returning({ id: schema.users.id });
+  // The gateway keeps counting uploads charged after this measurement began.
+  if (stored.length) await invalidate({ tenant: t.tenant, measuredThrough: usage.measuredThrough });
   return usage;
 }
