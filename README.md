@@ -1,110 +1,101 @@
 # Harbor
 
-**Your cloud storage. One S3-compatible endpoint.**
+**S3-compatible storage for backups. One endpoint, your own access keys, encrypted at rest.**
 
-Harbor is an open-source, self-hosted gateway for sending backups to the cloud storage you already own. It wraps [rclone](https://rclone.org/)'s S3 server with explicit configuration, required credentials, and deployment defaults for pCloud.
+Harbor is the open-source service behind [harbr.one](https://harbr.one): a multi-user S3 endpoint for database dumps and server backups. Point Coolify, Dokploy, restic, rclone or the AWS CLI at it. Each account gets its own isolated, encrypted storage, as many access keys as it needs, and a small web dashboard. Storage is provided by [rclone](https://rclone.org/) over a cloud drive (pCloud today; the backend is swappable).
 
 A project by [Xiaopan AI](https://www.xiaopan.ai). Licensed under [MIT](LICENSE).
 
-> **Rewrite in progress.** Harbor is being rebuilt as a multi-user service (per-user access keys, isolated and encrypted storage, a web dashboard). The single-tenant launcher described below has been replaced by `gateway/`; the rest of this page and `docs/` still describe the old launcher and will be rewritten before the next release.
+> **Early and invite-only.** rclone labels `serve s3` experimental and Harbor inherits its limits (see [Compatibility](#compatibility)). Test a full backup and restore with your own tools before relying on it, and keep an independent copy of anything important.
 
-> **Experimental.** Rclone labels `serve s3` experimental, and Harbor inherits its limitations. Local S3/image integration tests do not prove live pCloud connectivity, compatibility with your installed backup clients, or a successful database restore. Pilot it before trusting it with important data; keep an independent recovery copy.
+## Using harbr.one
 
-## Why Harbor?
+1. Sign in at [harbr.one](https://harbr.one) with Google and redeem your invite code.
+2. On **Access keys**, create a key. The secret is shown once: copy it into your backup tool or password manager straight away.
+3. On **Storage**, create a bucket, or let your backup tool create it.
 
-Many backup tools can write to an S3-compatible destination. Your existing cloud storage may not offer one. Harbor connects the two without requiring each tool to support pCloud directly.
+Every account starts with 256 MB free. Paid storage comes in 250 GB blocks: the first block raises the total to 250 GB, each further block adds 250 GB. (Blocks are not on sale yet.)
+
+### Client settings
+
+| Setting | Value |
+| --- | --- |
+| Endpoint | `https://s3.harbr.one` |
+| Region | `us-east-1` |
+| Addressing | Path-style (`force path style` / `use path style endpoint`: on) |
+| Access key ID / secret | A key from the dashboard |
+| Bucket | Any name you created, 3–63 lowercase letters, digits and hyphens |
+
+```sh
+export AWS_ACCESS_KEY_ID=HBR... AWS_SECRET_ACCESS_KEY=... AWS_DEFAULT_REGION=us-east-1
+aws --endpoint-url https://s3.harbr.one s3 cp dump.sql.gz s3://my-bucket/postgres/
+```
+
+- **Keys.** Every key reaches all of the account's buckets. Give each server its own key, so one can be revoked without touching the others. A key can be read-only and can expire; revoking takes effect on the next request.
+- **Sharing.** Everything is private. A presigned URL (`aws s3 presign`) shares one object for up to 7 days.
+- **Usage.** The dashboard's sizes are re-measured a few minutes after a write. Uploads that would exceed the allowance are refused with `QuotaExceeded`; reading and deleting always work.
+
+### Encryption
+
+Each account's files are encrypted with keys unique to that account (rclone `crypt`: XSalsa20-Poly1305 contents, encrypted file and folder names) before they reach the storage provider, so the provider sees only ciphertext.
+
+This is **encryption at rest, not end-to-end encryption.** S3 clients send plaintext over TLS, and S3 request signing requires the server to hold each secret, so whoever runs the gateway could read data passing through it. For zero-knowledge backups, encrypt before uploading (restic, Kopia, `age`, or your tool's own encryption).
+
+### Compatibility
+
+Harbor speaks the S3 subset that backup tools use: buckets, put/get/list/delete, multipart uploads, presigned URLs. It does **not** offer versioning, Object Lock, lifecycle rules, bucket policies, ACLs, public buckets, or persistent object metadata. In particular:
+
+- Server-side copy (`CopyObject`, so `aws s3 cp/mv` between two Harbor paths) and browser form uploads are refused. Upload the object again instead.
+- Uploads must declare their size (every common client does).
+- An object's `ETag` is only returned to the key that uploaded it, until the gateway restarts; otherwise it is empty.
+- A multipart upload must be finished with the key that started it, and an upload in progress during a gateway update fails and has to be resent.
+- Two keys of one account can disagree for up to 15 seconds after a change, because each key has its own short listing cache.
+
+## How it works
 
 ```text
-Coolify / Dokploy / backup clients
-                │
-        S3 API over HTTPS
-                │
-       Your TLS reverse proxy
-                │
-       Harbor → rclone serve s3
-                │
-      pCloud / Backups / <bucket>
+browser ──► harbr.one      web (Next.js) ──► Postgres
+                              │  Logto sign-in
+                              │  private network
+S3 client ─► s3.harbr.one ─► gateway: edge proxy ─► rclone serve s3 ─► crypt ─► pCloud
 ```
 
-Harbor is a gateway—not a database backup engine, a storage provider, or a complete implementation of Amazon S3. It has no admin UI and needs no FUSE mount or privileged container.
+- **`web/`** — Next.js dashboard and internal API: accounts, invites, access keys, buckets, usage. It stores S3 secrets and per-account encryption passwords only **wrapped** (RSA-OAEP) to the gateway's public key, so the database and the web app alone cannot read them.
+- **`gateway/`** — one container with rclone and a small Node process. A deny-only edge proxy in front of `rclone serve s3` enforces revocation, read-only keys, quotas, size limits and presign expiry; rclone verifies every signature. An auth proxy unwraps a key's material and points rclone at that account's encrypted folder. A private admin listener lets web create and delete buckets and measure usage.
+- **Postgres** — users, invites, keys, usage and an audit log.
 
-## What's included
+Each account's storage lives in a random folder (`u_…`) under one root folder in the storage account; bucket and object names inside it are encrypted.
 
-- Required S3 Signature V4 credentials, separate from pCloud authorization.
-- A pCloud-backed endpoint under `Backups` by default, with a configurable root.
-- A pre-created `database-backups` bucket by default; configurable bucket initialization.
-- US/EU pCloud API selection and mounted-secret alternatives.
-- Generic rclone configuration mode for other backends, including `crypt`.
-- Dockerfile and hardened standalone Docker Compose example.
-- Configurable transfer timeouts, multipart resource budgets, logging and bandwidth.
-- VFS write-back disabled so success is not merely acknowledgement of a local write-back cache.
-- Configuration tests and real local S3 integration tests against the built image.
+## Self-hosting
 
-The runtime uses Python's standard library and a pinned rclone binary. The launcher replaces itself with rclone, so the gateway receives container signals directly.
+Harbor deploys as two Dockerfile applications plus Postgres; there is no Compose file, so both can do rolling updates.
 
-## Quick start
+- [docs/deployment.md](docs/deployment.md) — production deployment, backups and upgrades.
+- [docs/staging-coolify.md](docs/staging-coolify.md) — step-by-step Coolify setup with an acceptance checklist.
+- [docs/configuration.md](docs/configuration.md) — every environment variable, the scheduled task and invites.
+- [SECURITY.md](SECURITY.md) — threat model and operating boundaries.
 
-You need Docker/Compose, a pCloud account, its rclone OAuth token, and enough local working disk for uploads.
+You need: a Logto tenant (or any OIDC setup you adapt `web/src/lib/session.ts` to), a pCloud account and its rclone OAuth token (or any rclone remote), and a host with working disk for multipart uploads.
 
-1. Clone this repository and choose the source revision you want to run.
-2. Copy `.env.example` to `.env` and restrict access with `chmod 600 .env`.
-3. Set `HARBOR_S3_ACCESS_KEY_ID`, `HARBOR_S3_SECRET_ACCESS_KEY`, and `HARBOR_PCLOUD_TOKEN`. Use randomly generated gateway credentials, not your pCloud password. The token must be the full JSON from rclone's authorization flow.
-4. Set `HARBOR_PCLOUD_HOSTNAME=eapi.pcloud.com` for EU accounts; US accounts use the default `api.pcloud.com`.
-5. Run:
+**Back up two things, separately and off-platform: the Postgres database and the gateway private key.** Losing either one makes every stored file permanently unreadable.
+
+## Development
+
+Node 24 for both packages; Docker for the gateway's end-to-end tests.
 
 ```sh
-docker compose up -d --build
-docker compose ps
-docker compose exec harbor python /app/harbor.py healthcheck
+cd gateway && npm test                          # unit tests, no dependencies
+docker build -t harbor-gateway:test . && \
+  HARBOR_TEST_IMAGE=harbor-gateway:test node --test --test-timeout=300000 test/integration.test.mjs
+
+cd web && npm ci && npm run typecheck && npm test
+cp .env.example .env.local                      # fill in, then: npm run db:migrate && npm run dev
 ```
 
-The example publishes **127.0.0.1:8080 only**. For remote backup clients, configure a trusted HTTPS reverse proxy and restrict access where practical. Never expose the internal HTTP port directly to the internet. There is no native TLS listener or automatic certificate management in Harbor.
+The end-to-end tests run the real gateway image against a local folder and a stub web app; they never touch pCloud. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Start with the [deployment guide](docs/deployment.md) for full Docker, Coolify and Dokploy instructions, storage mounts, proxy settings and the acceptance checklist. See [configuration](docs/configuration.md) for authorization, every variable, mounted secrets and generic backends.
-
-## Backup client settings
-
-| Setting | Default / example |
-| --- | --- |
-| Endpoint | Your dedicated HTTPS hostname, e.g. `https://backups.example.com` |
-| Access key / secret | Your Harbor S3 credentials |
-| Region | `us-east-1` for S3 signing; separate from pCloud's region |
-| Bucket | `database-backups` |
-| Path-style addressing | Enabled |
-| Optional prefix | `production/postgres` |
-
-An object stored as `database-backups/production/postgres/dump.sql.gz` lands under `Backups/database-backups/production/postgres/dump.sql.gz` in the built-in pCloud mode.
-
-Use a dedicated hostname at the URL root. Do not put a browser-login gateway in front of S3 or let a proxy rewrite signed paths/headers. Test your actual Coolify/Dokploy version before changing production backup destinations.
-
-## Before you rely on it
-
-**Working disk matters.** PCloud requires an upload's size in advance. Rclone spools multipart uploads to local disk before completing the transfer to pCloud, even with VFS caching off. Size the working disk for the largest simultaneous uploads, plus headroom—not for your entire historical archive. The `/data` volume is working space, not a guaranteed resumable queue.
-
-**Compatibility has boundaries.** Do not assume versioning, Object Lock, lifecycle policies, persistent object metadata, AWS-style multipart ETags, per-client bucket policies or multi-replica coordination. The configured root confines the exported namespace, not the permissions of a stolen pCloud token.
-
-**Health is not backup success.** The built-in healthcheck verifies that the endpoint is listening and rejects anonymous access. It does not continuously test pCloud. Monitor backup freshness, failures, disk capacity and provider quota separately.
-
-**Prove recovery.** Upload a representative large backup, independently verify it in pCloud, download it after a gateway replacement, compare checksums, and restore the database into an isolated instance. Encrypt sensitive backups and keep encryption keys independently accessible.
-
-Read [SECURITY.md](SECURITY.md) for the threat model and operating boundaries. No retention scheduler, monitoring service, or guarantee of recovery is bundled.
-
-## Development and contributions
-
-```sh
-python3 -m unittest discover -s tests -v
-# Requires the pinned rclone on PATH; uses an isolated local backend.
-python3 tests/integration_s3.py
-
-# Exercise the real production image, not just the launcher source.
-docker build -t harbor:test .
-HARBOR_TEST_IMAGE=harbor:test python3 tests/integration_s3.py
-```
-
-The tests use synthetic data and credentials. They do not connect to pCloud or launch a browser. See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-Issues and focused PRs are welcome. Never include tokens, S3 secrets, database dumps or private backup filenames. Report suspected vulnerabilities privately to **hello@xiaopan.ai**.
+Changes go through pull requests. Never include tokens, secrets, database dumps or private file names in issues or commits. Report vulnerabilities privately to **hello@xiaopan.ai**.
 
 ## Acknowledgements
 
-Harbor builds on the [rclone](https://rclone.org/) community's work. See [third-party notices](THIRD_PARTY_NOTICES.md). Dependencies retain their own licenses. Harbor is an independent Xiaopan AI project, not an official pCloud product.
+Harbor builds on [rclone](https://rclone.org/); see [third-party notices](THIRD_PARTY_NOTICES.md). It is an independent Xiaopan AI project, not affiliated with pCloud, Amazon Web Services, Coolify or Dokploy.

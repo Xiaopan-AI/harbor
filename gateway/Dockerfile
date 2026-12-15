@@ -14,6 +14,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /data && chown node:node /data
 COPY --from=rclone /usr/local/bin/rclone /usr/local/bin/rclone
+COPY third_party/rclone-COPYING /usr/local/share/licenses/rclone/COPYING
 WORKDIR /app
 COPY package.json /app/
 COPY src /app/src

@@ -1,30 +1,43 @@
 # Contributing to Harbor
 
-Small, focused contributions are welcome. Open an issue for a substantial design change before implementing it. Keep provider/client credentials, real database dumps and personal backup filenames out of contributions.
+Small, focused pull requests are welcome. Open an issue before a substantial design change. Keep tokens, secrets, database dumps and personal file names out of issues, commits and logs.
 
-## Development
+## Layout
 
-Harbor's launcher and tests use Python's standard library; no pip installation is required. Production uses Python 3.13 and rclone 1.76.1. Install rclone separately for native integration tests, or test the Docker image.
+| Path | What |
+| --- | --- |
+| `gateway/` | S3 gateway: Node (no npm dependencies) around a pinned rclone. `src/edge.mjs` is the deny-only proxy, `src/keys.mjs` the key cache and quota ledger, `src/auth-proxy.mjs` rclone's auth proxy, `src/admin.mjs` the private admin listener. |
+| `web/` | Next.js dashboard and internal API, Drizzle ORM on Postgres, Logto sign-in. Migrations are in `web/drizzle/`. |
+| `docs/` | Configuration, deployment and the Coolify staging guide. |
+
+## Tests
+
+Node 24 for both packages. Docker for the gateway's end-to-end tests.
 
 ```sh
-python3 -m unittest discover -s tests -v
-python3 tests/integration_s3.py
+# Gateway
+cd gateway
+npm test
+docker build -t harbor-gateway:test .
+HARBOR_TEST_IMAGE=harbor-gateway:test node --test --test-timeout=300000 test/integration.test.mjs
 
-docker build -t harbor:test .
-HARBOR_TEST_IMAGE=harbor:test python3 tests/integration_s3.py
-HARBOR_TEST_IMAGE=harbor:test python3 tests/compose_smoke.py
+# Web
+cd web
+npm ci
+npm run typecheck && npm test
+npm run build
 ```
 
-Integration tests launch a real gateway on loopback, use synthetic SigV4 credentials and an isolated local rclone backend, exercise multipart transfers, and remove their test containers/processes. They do not use pCloud, a browser or production data. Use an environment where Docker is available for image checks. Python's temporary-directory API respects `TMPDIR`.
+The end-to-end tests run the real gateway image with a stub web app and a local folder as storage, use synthetic keys, and clean up their containers. They never contact pCloud. CI runs all of the above on every pull request.
 
-Before a pull request:
+For a database change, edit `web/src/db/schema.ts` and run `npm run db:generate` to add a migration. Migrations must keep the previous release working (add, don't rename or drop), because the old version runs during a rolling update.
 
-- Add a regression test before changing a behavior; run it against the old behavior to confirm it fails.
-- Run unit tests and real image integration tests.
-- Keep credentials out of logs, process arguments, build layers and Git.
-- Document every runtime configuration change in `.env.example` and `docs/configuration.md`.
-- Update storage/security instructions if writes, durability or exposure change.
-- Run `git diff --check` and review the complete diff.
-- State what was tested locally and what still needs live-provider verification.
+## Before opening a pull request
 
-Please use descriptive Conventional Commit titles such as `fix: reject malformed storage roots`. Contributions are made under the project's MIT License; upstream dependencies retain their own terms.
+- Add a test that fails without your change, where one is practical.
+- Run the tests above.
+- Document new or changed settings in the relevant `.env.example` and `docs/configuration.md`, and update `README.md`, `SECURITY.md` or `docs/` when behaviour changes.
+- Keep secrets out of logs, error messages, process arguments, image layers and Git.
+- Say what you tested and what still needs checking against a real storage provider or backup client.
+
+Use Conventional Commit titles, such as `fix(gateway): refuse undeclared upload sizes`. Contributions are made under the project's MIT License.
