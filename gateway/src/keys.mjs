@@ -4,6 +4,9 @@ const PUBLIC_FIELDS = ['status', 'readOnly', 'tenant', 'writable', 'remainingByt
 
 export function createKeyCache({ webUrl, token, ttlMs = 60_000, missTtlMs = 10_000, fetchImpl = fetch }) {
   const cache = new Map(); // access key id -> { state, expires }
+  // Bytes uploaded per tenant since the web app last measured it. Kept per tenant, not per key or
+  // cache entry, so switching keys or a cache refresh cannot hand the same allowance out twice.
+  const unmeasured = new Map();
   return {
     async get(accessKeyId) {
       const hit = cache.get(accessKeyId);
@@ -19,7 +22,11 @@ export function createKeyCache({ webUrl, token, ttlMs = 60_000, missTtlMs = 10_0
       cache.set(accessKeyId, { state, expires: Date.now() + (state ? ttlMs : missTtlMs) });
       return state;
     },
+    unmeasured: (tenant) => unmeasured.get(tenant) ?? 0,
+    uploaded(tenant, bytes) { if (bytes > 0) unmeasured.set(tenant, (unmeasured.get(tenant) ?? 0) + bytes); },
+    // A tenant-wide invalidation means the web app has just stored a fresh measurement.
     invalidate({ accessKeyId, tenant } = {}) {
+      if (tenant) unmeasured.delete(tenant);
       for (const [id, entry] of cache) {
         if (id === accessKeyId || (tenant && entry.state?.tenant === tenant)) cache.delete(id);
       }

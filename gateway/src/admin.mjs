@@ -38,7 +38,10 @@ export function createAdmin({ config, keys }) {
       const env = cryptEnv(body);
       await run(config, ['delete', 'harbor_tenant:', '--include', '.rclone_temp_*', '--min-age', '48h'], env, 3_600_000);
       const listing = await run(config, ['lsjson', 'harbor_tenant:', '--dirs-only'], env);
-      const names = listing.code === 0 ? JSON.parse(listing.stdout).map((d) => d.Name) : []; // no folder yet: empty tenant
+      // Exit code 3 is rclone's "directory not found": a tenant that has stored nothing yet. Any
+      // other failure must not be recorded as an empty tenant, or it would reset their usage.
+      if (listing.code !== 0 && listing.code !== 3) throw new Error(`rclone exited ${listing.code}`);
+      const names = listing.code === 0 ? JSON.parse(listing.stdout).map((d) => d.Name) : [];
       const buckets = [];
       for (const name of names) {
         const size = JSON.parse((await ok(await run(config, ['size', `harbor_tenant:${name}`, '--json'], env, 3_600_000))).stdout);

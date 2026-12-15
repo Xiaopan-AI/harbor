@@ -17,7 +17,8 @@ export function accessKeyId(headers, url) {
 const refuse = (status, code, message) => ({ status, code, message });
 
 // Pure decision: returns null to let the request through, or the refusal to send.
-export function decide({ method, headers, url }, id, state, reservedBytes = 0) {
+// pendingBytes: uploads in progress plus uploads finished since the last usage measurement.
+export function decide({ method, headers, url }, id, state, pendingBytes = 0) {
   if (!id) return refuse(403, 'AccessDenied', 'Requests must be signed with a Harbor access key.');
   if (!state || state.status !== 'active') return refuse(403, 'InvalidAccessKeyId', 'The access key does not exist or has been revoked.');
   const expires = url.searchParams.get('X-Amz-Expires');
@@ -27,10 +28,10 @@ export function decide({ method, headers, url }, id, state, reservedBytes = 0) {
   const write = ['PUT', 'POST', 'DELETE', 'PATCH'].includes(method);
   if (write && state.readOnly) return refuse(403, 'AccessDenied', 'This access key is read only.');
   const addsData = method === 'PUT' || (method === 'POST' && !url.searchParams.has('delete'));
-  if (addsData && !state.writable) return refuse(403, 'QuotaExceeded', 'Storage is read only: the quota is used up or the account is suspended.');
+  if (addsData && (!state.writable || pendingBytes >= state.remainingBytes)) return refuse(403, 'QuotaExceeded', 'Storage is read only: the quota is used up or the account is suspended.');
   if (method === 'PUT') {
     const length = Number(headers['x-amz-decoded-content-length'] ?? headers['content-length'] ?? 0);
-    if (length > state.remainingBytes - reservedBytes) return refuse(403, 'QuotaExceeded', 'This upload would exceed the storage quota.');
+    if (length > state.remainingBytes - pendingBytes) return refuse(403, 'QuotaExceeded', 'This upload would exceed the storage quota.');
   }
   return null;
 }
@@ -74,7 +75,10 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
   }
 
   async function handle(req, res) {
-    const url = new URL(req.url, 'http://edge.invalid');
+    let url;
+    try { url = new URL(req.url, 'http://edge.invalid'); } catch {
+      return sendError(req, res, refuse(400, 'InvalidURI', 'The request target could not be parsed.'));
+    }
     const id = accessKeyId(req.headers, url);
     let state = null;
     if (id) {
@@ -82,13 +86,16 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
         return sendError(req, res, refuse(503, 'ServiceUnavailable', 'Harbor cannot check access keys right now. Retry shortly.'));
       }
     }
-    const refusal = decide({ method: req.method, headers: req.headers, url }, id, state, reserved.get(state?.tenant) ?? 0);
-    if (refusal) return sendError(req, res, refusal);
-    if ((inFlight.get(id) ?? 0) >= MAX_CONCURRENT_PER_KEY) return sendError(req, res, refuse(503, 'SlowDown', 'Too many concurrent requests for this access key.'));
     const upload = req.method === 'PUT' || req.method === 'POST';
     if (upload && minFreeBytes && await freeBytes().catch(() => Infinity) < minFreeBytes) {
       return sendError(req, res, refuse(503, 'SlowDown', 'Harbor is temporarily out of upload working space. Retry shortly.'));
     }
+    // From here to the counter updates below nothing awaits: parallel requests cannot all pass
+    // the checks before any of them is counted.
+    const pending = (reserved.get(state?.tenant) ?? 0) + (state ? keys.unmeasured(state.tenant) : 0);
+    const refusal = decide({ method: req.method, headers: req.headers, url }, id, state, pending);
+    if (refusal) return sendError(req, res, refusal);
+    if ((inFlight.get(id) ?? 0) >= MAX_CONCURRENT_PER_KEY) return sendError(req, res, refuse(503, 'SlowDown', 'Too many concurrent requests for this access key.'));
     if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();
 
     const length = req.method === 'PUT' ? Number(req.headers['x-amz-decoded-content-length'] ?? req.headers['content-length'] ?? 0) : 0;
@@ -103,7 +110,7 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
       activity.used(id);
       if (result && result.status < 300 && req.method !== 'GET' && req.method !== 'HEAD') {
         activity.wrote(tenant);
-        state.remainingBytes -= length; // until the next refresh from the web app
+        keys.uploaded(tenant, length); // counts against the tenant until the next measurement
       }
     };
 
@@ -126,10 +133,10 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
           return sendError(req, res, refuse(500, 'InternalError', 'The upload could not be completed. Retry the upload.'));
         }
       }
-      const pending = forward(req, res, { capture: true, keepOnDisconnect: true });
-      completes.set(key, pending);
-      pending.catch(() => {}).finally(() => setTimeout(() => completes.delete(key), COMPLETE_REPLAY_MS).unref());
-      try { return done(await pending); } catch {
+      const outcome = forward(req, res, { capture: true, keepOnDisconnect: true });
+      completes.set(key, outcome);
+      outcome.catch(() => {}).finally(() => setTimeout(() => completes.delete(key), COMPLETE_REPLAY_MS).unref());
+      try { return done(await outcome); } catch {
         done(null);
         if (!res.headersSent) sendError(req, res, refuse(502, 'InternalError', 'The storage backend did not answer.'));
         return;
@@ -143,8 +150,13 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
     }
   }
 
-  const server = http.createServer(handle);
-  server.on('checkContinue', handle); // decide before telling the client to send its body
+  // A handler failure must never become an unhandled rejection: that would stop the gateway.
+  const safely = (req, res) => handle(req, res).catch(() => {
+    if (!res.headersSent) sendError(req, res, refuse(500, 'InternalError', 'The request could not be processed.'));
+    else res.destroy();
+  });
+  const server = http.createServer(safely);
+  server.on('checkContinue', safely); // decide before telling the client to send its body
   server.requestTimeout = 0;          // uploads and completes can legitimately take hours
   server.timeout = 0;
   return server;

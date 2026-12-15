@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -85,6 +86,7 @@ test('edge decisions', () => {
   // size pre-check, including uploads already in progress and aws-chunked bodies
   assert.equal(code(request('PUT', '/b/k', { 'content-length': '1001' }), ID, active()), 'QuotaExceeded');
   assert.equal(code(request('PUT', '/b/k', { 'content-length': '600' }), ID, active(), 500), 'QuotaExceeded');
+  assert.equal(code(request('POST', '/b/k?uploads'), ID, active(), 1000), 'QuotaExceeded');
   assert.equal(code(request('PUT', '/b/k', { 'content-length': '10', 'x-amz-decoded-content-length': '5000' }), ID, active()), 'QuotaExceeded');
   // presigned lifetime
   assert.equal(code(request('GET', '/b/k?X-Amz-Expires=604800'), ID, active()), null);
@@ -122,15 +124,17 @@ test('activity: batches, and keeps the batch when the web app is down', async ()
 });
 
 // Edge against a fake upstream, to exercise proxying without rclone.
-async function edgeWith(upstreamHandler, state = active()) {
+async function edgeWith(upstreamHandler, state = active(), options = {}) {
   const upstream = http.createServer(upstreamHandler);
   await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
   const marks = { used: [], wrote: [] };
-  const edge = createEdge({ keys: { get: async () => state }, activity: { used: (k) => marks.used.push(k), wrote: (t) => marks.wrote.push(t) },
+  const keys = createKeyCache({ webUrl: 'http://web', token: 't', fetchImpl: async (url) => ({ status: 200, json: async () => ({ ...(typeof state === 'function' ? state(url) : state) }) }) });
+  const edge = createEdge({ keys, ...options, activity: { used: (k) => marks.used.push(k), wrote: (t) => marks.wrote.push(t) },
     upstreamPort: upstream.address().port, tempDir: dir });
   await new Promise((r) => edge.listen(0, '127.0.0.1', r));
-  const auth = { authorization: `AWS4-HMAC-SHA256 Credential=${ID}/20261215/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=ab` };
-  return { url: `http://127.0.0.1:${edge.address().port}`, auth, marks, close: () => { edge.close(); upstream.close(); edge.closeAllConnections(); upstream.closeAllConnections(); } };
+  const authFor = (id) => ({ authorization: `AWS4-HMAC-SHA256 Credential=${id}/20261215/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=ab` });
+  const auth = authFor(ID);
+  return { keys, authFor, port: edge.address().port, url: `http://127.0.0.1:${edge.address().port}`, auth, marks, close: () => { edge.close(); upstream.close(); edge.closeAllConnections(); upstream.closeAllConnections(); } };
 }
 
 test('edge: forwards allowed requests unchanged and records activity', async () => {
@@ -174,5 +178,38 @@ test('edge: a retried CompleteMultipartUpload waits for the first and gets the s
   assert.equal(b.headers.get('etag'), '"abc"');
   assert.equal(await b.text(), '<CompleteMultipartUploadResult/>');
   assert.equal(hits, 1, 'the backend must see one complete call');
+  e.close();
+});
+
+test('edge: a malformed request target gets a 400 and the gateway keeps serving', async () => {
+  const e = await edgeWith((_req, res) => res.end('ok'));
+  const reply = await new Promise((resolve, reject) => {
+    const socket = net.connect(e.port, '127.0.0.1', () => socket.write('GET http://[ HTTP/1.1\r\nHost: x\r\n\r\n'));
+    let data = ''; socket.on('data', (c) => { data += c; }); socket.on('close', () => resolve(data)); socket.on('error', reject);
+  });
+  assert.match(reply, /^HTTP\/1\.1 400 /);
+  assert.equal((await fetch(`${e.url}/b/k`, { headers: e.auth })).status, 200);
+  e.close();
+});
+
+test('edge: quota is tracked per tenant across keys and cache refreshes', async () => {
+  const OTHER = 'HBRBBBBBBBBBBBBBBBBB';
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end()); });
+  const put = (id) => fetch(`${e.url}/b/k-${id}`, { method: 'PUT', body: 'x'.repeat(600), headers: e.authFor(id) });
+  assert.equal((await put(ID)).status, 200);
+  assert.equal((await put(OTHER)).status, 403, 'a second key of the same tenant must not get the allowance again');
+  e.keys.invalidate({ accessKeyId: ID }); // e.g. cache expiry: the web app still reports the old measurement
+  assert.equal((await put(ID)).status, 403);
+  e.keys.invalidate({ tenant: 'u_aaaaaaaaaaaaaaaa' }); // the web app has measured again
+  assert.equal((await put(OTHER)).status, 200);
+  e.close();
+});
+
+test('edge: parallel uploads cannot all pass the quota check during the disk check', async () => {
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => setTimeout(() => res.end(), 50)); }, active(),
+    { minFreeBytes: 1, freeBytes: () => new Promise((r) => setTimeout(() => r(1e12), 50)) });
+  const put = (n) => fetch(`${e.url}/b/k${n}`, { method: 'PUT', body: 'x'.repeat(600), headers: e.auth });
+  const statuses = (await Promise.all([put(1), put(2)])).map((r) => r.status).sort();
+  assert.deepEqual(statuses, [200, 403]);
   e.close();
 });
