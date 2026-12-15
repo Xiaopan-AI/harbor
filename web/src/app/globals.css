@@ -9,7 +9,7 @@ html, body { margin: 0; background: var(--paper); color: var(--ink); font-family
 a { color: var(--link); } a:hover { color: var(--link-hover); }
 h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.02em; text-wrap: balance; }
 h2 { margin: 0; font-size: 18px; font-weight: 600; }
-p { margin: 0; }
+p { margin: 0; text-wrap: pretty; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .mono { font-family: var(--font-mono), ui-monospace, monospace; }
 .muted { color: var(--muted); } .small { font-size: 13px; } .error { color: var(--warn); font-weight: 500; }
@@ -53,7 +53,8 @@ thead th { font-size: 13px; font-weight: 500; color: var(--muted); }
 label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
 input[type="text"], select { min-height: 44px; padding: 0 12px; border: 1px solid #A9ADA6; border-radius: 6px; background: #fff; color: var(--ink); font: inherit; }
 .secret { flex: 1 1 280px; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 6px; background: #fff; overflow-wrap: anywhere; font-size: 14px; }
-dialog { border: 1px solid var(--ink); border-radius: var(--radius); padding: 24px; max-width: min(440px, calc(100vw - 32px)); color: var(--ink); background: var(--panel); }
+/* Dialogs open from table cells; they must not inherit a cell's right alignment. */
+dialog { text-align: left; font-variant-numeric: normal; border: 1px solid var(--ink); border-radius: var(--radius); padding: 24px; max-width: min(440px, calc(100vw - 32px)); color: var(--ink); background: var(--panel); }
 dialog::backdrop { background: rgb(16 22 28 / 0.45); }
 
 .landing { max-width: 1080px; margin: 0 auto; padding: 28px 32px 64px; display: flex; flex-direction: column; gap: 72px; }

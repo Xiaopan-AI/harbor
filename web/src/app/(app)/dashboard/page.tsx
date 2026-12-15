@@ -61,7 +61,7 @@ export default async function Dashboard() {
             </table>
           </div>
         )}
-        <p className="small muted" style={{ maxWidth: 620 }}>Everything here is encrypted at rest with keys unique to your account. Sizes update a few minutes after a write.</p>
+        <p className="small muted">Everything here is encrypted at rest with keys unique to your account. Sizes update a few minutes after a write.</p>
       </section>
     </div>
   );
