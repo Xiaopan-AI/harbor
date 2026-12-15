@@ -39,6 +39,11 @@ export function decide({ method, headers, url }, id, state, pendingBytes = 0) {
   }
   const write = ['PUT', 'POST', 'DELETE', 'PATCH'].includes(method);
   if (write && state.readOnly) return refuse(403, 'AccessDenied', 'This access key is read only.');
+  // The only POSTs let through are starting or completing a multipart upload and batch delete.
+  // Anything else (a browser form upload to the bucket) would store data that is not counted.
+  if (method === 'POST' && !['uploads', 'uploadId', 'delete'].some((name) => url.searchParams.has(name))) {
+    return refuse(501, 'NotImplemented', 'Form uploads are not supported. Upload with PUT or a multipart upload instead.');
+  }
   const addsData = method === 'PUT' || (method === 'POST' && !url.searchParams.has('delete'));
   // Completing a multipart upload adds nothing beyond its parts, which were already counted.
   const completes = method === 'POST' && url.searchParams.has('uploadId') && !url.searchParams.has('partNumber');

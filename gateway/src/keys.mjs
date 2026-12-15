@@ -64,11 +64,8 @@ export function createLedger(epoch = randomUUID()) {
 export function createKeyCache({ webUrl, token, ttlMs = 60_000, missTtlMs = 10_000, fetchImpl = fetch }) {
   const cache = new Map(); // access key id -> { state, expires }
   const ledger = createLedger();
-  return {
-    ledger,
-    async get(accessKeyId) {
-      const hit = cache.get(accessKeyId);
-      if (hit && hit.expires > Date.now()) return hit.state;
+  let generation = 0; // bumped by every invalidation
+  const lookup = async (accessKeyId) => {
       const response = await fetchImpl(`${webUrl}/api/internal/keys/${accessKeyId}`,
         { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
       if (response.status !== 200 && response.status !== 404) throw new Error(`key lookup failed (${response.status})`);
@@ -77,11 +74,28 @@ export function createKeyCache({ webUrl, token, ttlMs = 60_000, missTtlMs = 10_0
         const body = await response.json();
         state = Object.fromEntries(PUBLIC_FIELDS.map((f) => [f, body[f]])); // never keep wrapped secrets
       }
-      cache.set(accessKeyId, { state, expires: Date.now() + (state ? ttlMs : missTtlMs) });
       return state;
+  };
+  return {
+    ledger,
+    async get(accessKeyId) {
+      const hit = cache.get(accessKeyId);
+      if (hit && hit.expires > Date.now()) return hit.state;
+      // An answer that was already on its way when an invalidation arrived may predate the
+      // change (a revocation, say): it is thrown away and asked for again, never cached.
+      for (let attempt = 0; ; attempt++) {
+        const asked = generation;
+        const state = await lookup(accessKeyId);
+        if (asked === generation) {
+          cache.set(accessKeyId, { state, expires: Date.now() + (state ? ttlMs : missTtlMs) });
+          return state;
+        }
+        if (attempt === 2) throw new Error('key state kept changing during lookup');
+      }
     },
     // measuredThrough: the ledger boundary of the measurement the web app has just stored.
     invalidate({ accessKeyId, tenant, measuredThrough } = {}) {
+      generation++;
       if (tenant && measuredThrough !== undefined) ledger.acknowledge(tenant, measuredThrough);
       for (const [id, entry] of cache) {
         if (id === accessKeyId || (tenant && entry.state?.tenant === tenant)) cache.delete(id);

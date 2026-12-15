@@ -87,6 +87,9 @@ test('edge decisions', () => {
   assert.equal(code(request('PUT', '/b/k', { 'content-length': '1001' }), ID, active()), 'QuotaExceeded');
   assert.equal(code(request('PUT', '/b/k', { 'content-length': '600' }), ID, active(), 500), 'QuotaExceeded');
   assert.equal(code(request('POST', '/b/k?uploads'), ID, active(), 1000), 'QuotaExceeded');
+  // a browser form upload stores data from a POST body that is never counted
+  assert.equal(code(request('POST', '/b', { 'content-type': 'multipart/form-data; boundary=x', 'content-length': '10000' }), ID, active()), 'NotImplemented');
+  assert.equal(code(request('POST', '/b?delete'), ID, active(), 1000), null);
   // parts were already counted, so completing must still be allowed when they used the last byte
   assert.equal(code(request('POST', '/b/k?uploadId=u1'), ID, active(), 1000), null);
   assert.equal(code(request('PUT', '/b/k?uploadId=u1&partNumber=2', { 'content-length': '1' }), ID, active(), 1000), 'QuotaExceeded');
@@ -318,4 +321,22 @@ test('edge: a failed CompleteMultipartUpload can be corrected and retried', asyn
   assert.equal((await complete()).status, 200);
   assert.equal(hits, 2, 'a late retry of the successful completion is answered from memory');
   e.close();
+});
+
+test('key cache: a lookup that was in flight during an invalidation is not trusted', async () => {
+  let calls = 0, release;
+  const answers = [{ ...active() }, { ...active({ status: 'revoked' }) }];
+  const fetchImpl = async () => {
+    const body = answers[Math.min(calls++, 1)];
+    if (calls === 1) await new Promise((r) => { release = r; }); // the first answer is delayed
+    return { status: 200, json: async () => body };
+  };
+  const keys = createKeyCache({ webUrl: 'http://web', token: 't', fetchImpl });
+  const pending = keys.get(ID);
+  await new Promise((r) => setImmediate(r));
+  keys.invalidate({ accessKeyId: ID }); // revoked while the "active" answer is on its way
+  release();
+  assert.equal((await pending).status, 'revoked');
+  assert.equal((await keys.get(ID)).status, 'revoked');
+  assert.equal(calls, 2);
 });
