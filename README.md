@@ -64,6 +64,8 @@ S3 client ─► s3.harbr.one ─► gateway: edge proxy ─► rclone serve s3 
 - **`gateway/`** — one container with rclone and a small Node process. A deny-only edge proxy in front of `rclone serve s3` enforces revocation, read-only keys, quotas, size limits and presign expiry; rclone verifies every signature. An auth proxy unwraps a key's material and points rclone at that account's encrypted folder. A private admin listener lets web create and delete buckets and measure usage.
 - **Postgres** — users, invites, keys, usage and an audit log.
 
+The web app also serves the public landing page and the comparison pages at `/resources`. Search engines may index them only when `PUBLIC_INDEXING=true` is set, which production sets and staging does not.
+
 Each account's storage lives in a random folder (`u_…`) under one root folder in the storage account; bucket and object names inside it are encrypted.
 
 ## Self-hosting

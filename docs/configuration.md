@@ -61,6 +61,7 @@ The web app checks its settings when it first serves a request; if any are missi
 | `HARBOR_INTERNAL_TOKEN` | Same value as the gateway's. |
 | `HARBOR_GATEWAY_ADMIN_URL` | The gateway's admin listener on the private network, e.g. `http://harbor-gateway:8090`. |
 | `HARBOR_GATEWAY_PUBLIC_KEY` | Public half of the gateway key, as PEM or base64 of the PEM. |
+| `PUBLIC_INDEXING` | Optional. `true` lets search engines index the public pages and serves a sitemap. Unset or `false` (the default) marks every page `noindex` and disallows everything in `robots.txt`. Set it in production only. |
 
 Who may sign up is decided in Logto (harbr.one accepts Google accounts only). Signing in creates a login but no storage: an account gets storage only after redeeming an invite code.
 

@@ -32,12 +32,13 @@ Start from a working staging setup, then for production:
 1. **Fresh secrets.** Generate a new gateway key pair, internal token and cookie secret. Never reuse staging's.
 2. **Own storage root.** Set `HARBOR_ROOT` to a folder no other environment uses, ideally in a storage account used only by Harbor.
 3. **Own database.** A separate Postgres database, not publicly reachable.
-4. **Hostnames.** `APP_URL=https://harbr.one`, `S3_ENDPOINT=https://s3.harbr.one`, and matching redirect URIs in Logto (`https://harbr.one/callback`, `https://harbr.one/`).
-5. **Proxy for the S3 hostname.** No body size limit, no request buffering, no path or header rewriting, read and write timeouts of at least one hour. On Traefik v3, raise the entry point's `respondingTimeouts.readTimeout` (60 seconds by default). Never give port 8090 a domain.
-6. **Container hardening.** Run both containers with `--cap-drop=ALL --security-opt=no-new-privileges` and memory and PID limits; both images already run as an unprivileged user.
-7. **Scheduled task** on the web application every 5 minutes (see [configuration.md](configuration.md#scheduled-usage-measurement)).
-8. **Backups** as below, and one rehearsed restore, before inviting anyone.
-9. **Acceptance.** Run the checklist from [staging-coolify.md](staging-coolify.md#7-acceptance-checklist) against production with a test account, including a real backup and restore from your backup tool.
+4. **Hostnames.** `APP_URL=https://harbr.one`, `S3_ENDPOINT=https://s3.harbr.one`, and matching redirect URIs in Logto (`https://harbr.one/callback`, `https://harbr.one/`). `APP_URL` is also the canonical address in page metadata and the sitemap.
+5. **Search indexing.** Set `PUBLIC_INDEXING=true` on production only. Leave it unset everywhere else, so staging stays out of search results.
+6. **Proxy for the S3 hostname.** No body size limit, no request buffering, no path or header rewriting, read and write timeouts of at least one hour. On Traefik v3, raise the entry point's `respondingTimeouts.readTimeout` (60 seconds by default). Never give port 8090 a domain.
+7. **Container hardening.** Run both containers with `--cap-drop=ALL --security-opt=no-new-privileges` and memory and PID limits; both images already run as an unprivileged user.
+8. **Scheduled task** on the web application every 5 minutes (see [configuration.md](configuration.md#scheduled-usage-measurement)).
+9. **Backups** as below, and one rehearsed restore, before inviting anyone.
+10. **Acceptance.** Run the checklist from [staging-coolify.md](staging-coolify.md#7-acceptance-checklist) against production with a test account, including a real backup and restore from your backup tool.
 
 ## Backups and recovery
 

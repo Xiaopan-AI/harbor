@@ -8,6 +8,7 @@ Small, focused pull requests are welcome. Open an issue before a substantial des
 | --- | --- |
 | `gateway/` | S3 gateway: Node (no npm dependencies) around a pinned rclone. `src/edge.mjs` is the deny-only proxy, `src/keys.mjs` the key cache and quota ledger, `src/auth-proxy.mjs` rclone's auth proxy, `src/admin.mjs` the private admin listener. |
 | `web/` | Next.js dashboard and internal API, Drizzle ORM on Postgres, Logto sign-in. Migrations are in `web/drizzle/`. |
+| `web/src/content/resources/` | The public comparison pages at `/resources`, one TypeScript file per competitor. See below. |
 | `docs/` | Configuration, deployment and the Coolify staging guide. |
 
 ## Tests
@@ -31,6 +32,16 @@ npm run build
 The end-to-end tests run the real gateway image with a stub web app and a local folder as storage, use synthetic keys, and clean up their containers. They never contact pCloud. CI runs all of the above on every pull request.
 
 For a database change, edit `web/src/db/schema.ts` and run `npm run db:generate` to add a migration. Migrations must keep the previous release working (add, don't rename or drop), because the old version runs during a rolling update.
+
+## Comparison pages
+
+Each page under `/resources` is a file in `web/src/content/resources/` that exports an `Article` and is listed in `index.ts`. The rules:
+
+- **Sourced:** every claim about a competitor comes from that competitor's own pages, listed in `sources`, with the date in `checked`. Update `checked` and `updated` whenever you re-verify prices.
+- **Fair:** fill in `chooseThem` with real reasons to pick the competitor, and say where it is better. Don't call harbr.one cheaper while `HARBOR.blockPrice` is unset.
+- **Consistent:** take harbr.one's own facts from `harbor.ts`, and change them there when the service changes.
+- **Named:** user-facing copy says "harbr.one", never "Harbor".
+- **Short descriptions:** keep `description` under 160 characters, because search engines cut it there.
 
 ## Before opening a pull request
 

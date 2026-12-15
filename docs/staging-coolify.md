@@ -125,6 +125,8 @@ Environment variables, all **runtime only**:
 | `HARBOR_GATEWAY_ADMIN_URL` | `http://harbor-gateway:8090` |
 | `HARBOR_GATEWAY_PUBLIC_KEY` | base64 of `gateway-pub.pem` from step 1 |
 
+Leave `PUBLIC_INDEXING` unset on staging: every page is then marked `noindex` and `robots.txt` disallows crawling.
+
 ## 5. Private networking
 
 Web and gateway call each other over Coolify's internal Docker network: web calls `harbor-gateway:8090`, the gateway calls `harbor-web:3000`.
