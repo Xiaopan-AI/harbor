@@ -36,6 +36,12 @@ export async function refreshUsage(t: Tenant) {
   const stored = await db().update(schema.users).set({ usedBytes: usage.bytes, buckets: usage.buckets, usageMeasuredAt: startedAt })
     .where(and(mine, or(isNull(schema.users.usageMeasuredAt), lt(schema.users.usageMeasuredAt, startedAt)))).returning({ id: schema.users.id });
   // The gateway keeps counting uploads charged after this measurement began.
-  if (stored.length) await invalidate({ tenant: t.tenant, measuredThrough: usage.measuredThrough });
+  if (!stored.length) return;
+  try { await invalidate({ tenant: t.tenant, measuredThrough: usage.measuredThrough }); } catch (error) {
+    // Until the gateway hears about this measurement it counts those uploads twice. Mark the
+    // tenant for another run; acknowledging is idempotent, so repeating it is safe.
+    await db().update(schema.users).set({ usageDirty: true }).where(mine);
+    throw error;
+  }
   return usage;
 }

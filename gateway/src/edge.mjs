@@ -25,8 +25,10 @@ export function declaredLength(headers) {
   }
   return headers['transfer-encoding'] ? null : 0;
 }
-// A chunked-transfer body may not exceed its declared payload size plus aws-chunked framing.
-const bodyCap = (headers, length) => (headers['content-length'] === undefined && length ? Math.ceil(length * 1.02) + 16 * 1024 : 0);
+// A chunked-transfer body may not exceed its declared payload size plus aws-chunked framing
+// (per-chunk signatures, the final chunk and trailers). null: no cap, Content-Length bounds it.
+// A declared size of zero is capped like any other, leaving room for the framing only.
+export const bodyCap = (headers, length) => (headers['content-length'] === undefined && length !== null ? Math.ceil(length * 1.02) + 4 * 1024 : null);
 
 // Pure decision: returns null to let the request through, or the refusal to send.
 // pendingBytes: uploads in progress plus uploads finished since the last usage measurement.
@@ -74,7 +76,7 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
   freeBytes ??= async () => { const s = await statfs(tempDir); return s.bavail * s.bsize; };
 
   // Forwards the request unchanged (the Host header is part of the signature).
-  function forward(req, res, { capture = false, keepOnDisconnect = false, maxBody = 0 } = {}) {
+  function forward(req, res, { capture = false, keepOnDisconnect = false, maxBody = null } = {}) {
     return new Promise((resolve, reject) => {
       const headers = { ...req.headers };
       delete headers.expect; // already answered by this listener
@@ -92,7 +94,7 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
         up.on('error', reject);
       });
       upstream.on('error', reject);
-      if (maxBody) { // stop a body that outgrows what it declared; nothing is stored
+      if (maxBody !== null) { // stop a body that outgrows what it declared; nothing is stored
         let seen = 0;
         req.on('data', (chunk) => { seen += chunk.length; if (seen > maxBody) upstream.destroy(new Error('body exceeds declared size')); });
       }

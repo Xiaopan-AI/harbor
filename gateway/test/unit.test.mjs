@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigError, loadConfig } from '../src/config.mjs';
 import { tokenEquals, unwrap, wrap } from '../src/crypto.mjs';
-import { accessKeyId, createEdge, decide, declaredLength } from '../src/edge.mjs';
+import { accessKeyId, bodyCap, createEdge, decide, declaredLength } from '../src/edge.mjs';
 import { createActivity, createKeyCache, createLedger } from '../src/keys.mjs';
 import { rcloneEnv, serveArgs } from '../src/rclone.mjs';
 
@@ -354,4 +354,19 @@ test('key cache: made-up access key IDs cannot grow it without bound', async () 
     for (let i = 0; i < 50; i++) await keys.get(`HBRMORE${String(i).padStart(10, '0')}`);
     assert.ok(keys.size <= 50);
   } finally { Date.now = realNow; }
+});
+
+test('edge: a chunked upload declaring zero bytes cannot carry a body', async () => {
+  assert.equal(bodyCap({ 'content-length': '5' }, 5), null);
+  assert.equal(bodyCap({ 'transfer-encoding': 'chunked' }, 0), 4096);
+  let stored = false;
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => { stored = true; res.end(); }); }, active({ remainingBytes: 1 }));
+  const status = await new Promise((resolve) => {
+    const req = http.request(`${e.url}/b/liar`, { method: 'PUT', headers: { ...e.auth, 'x-amz-decoded-content-length': '0' } }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', () => resolve('connection closed'));
+    req.write(Buffer.alloc(50_000)); req.write(Buffer.alloc(50_000)); req.end();
+  });
+  assert.ok(status === 400 || status === 'connection closed', String(status));
+  assert.equal(stored, false);
+  e.close();
 });
