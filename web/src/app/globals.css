@@ -59,7 +59,9 @@ summary, .rows p { overflow-wrap: anywhere; }
 .pill { display: inline-block; white-space: nowrap; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 500; background: var(--tint); color: var(--tint-ink); }
 .pill.plain { background: none; border: 1px solid #A9ADA6; color: var(--ink); }
 
-.table-wrap { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow-x: auto; }
+/* position: relative keeps absolutely positioned content (screen-reader-only headings) inside the scrolling frame;
+   without it they sit off to the right and widen the whole page on phones. */
+.table-wrap { position: relative; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow-x: auto; }
 table { width: 100%; border-collapse: separate; border-spacing: 0; }
 th, td { padding: 14px 16px; text-align: left; border-bottom: 1px solid var(--line); }
 tbody tr:last-child > * { border-bottom: 0; }
@@ -115,7 +117,7 @@ dialog::backdrop { background: rgb(16 22 28 / 0.45); }
 
 /* Resources: index and articles. */
 .nowrap { white-space: nowrap; }
-.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
 .lede { font-size: 19px; line-height: 1.55; color: var(--muted); }
 .resources { max-width: 1080px; margin: 0 auto; padding: 24px 32px 32px; display: flex; flex-direction: column; gap: 40px; }
 .resources h1, .article h1 { font-size: clamp(30px, 4.5vw, 42px); line-height: 1.12; letter-spacing: -0.025em; }
