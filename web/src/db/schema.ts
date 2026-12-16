@@ -21,8 +21,53 @@ export const users = pgTable('users', {
   usageDirty: boolean('usage_dirty').notNull().default(false),
   // Set while a measurement runs. One left behind by a stopped process marks the tenant for retry.
   usageMeasuringSince: at('usage_measuring_since'),
+  // Billing, mirrored from Stripe by syncCustomer(); `blocks` above is what the account may use now.
+  stripeCustomerId: text('stripe_customer_id').unique(),
+  stripeSubscriptionId: text('stripe_subscription_id'),
+  subscriptionStatus: text('subscription_status'),
+  subscribedBlocks: integer('subscribed_blocks').notNull().default(0),
+  subscriptionStartedAt: at('subscription_started_at'),
+  periodEnd: at('period_end'),
+  cancelAt: at('cancel_at'),
+  // A removed block stays usable until the end of the period already paid for.
+  heldBlocks: integer('held_blocks').notNull().default(0),
+  heldUntil: at('held_until'),
+  // Raised by an admin when a request for more than the self-service limit is approved.
+  maxBlocks: integer('max_blocks'),
   createdAt: at('created_at').notNull().defaultNow(),
 });
+
+/** Stripe webhook events already processed (Stripe may deliver one more than once). */
+export const stripeEvents = pgTable('stripe_events', {
+  id: text('id').primaryKey(),
+  type: text('type').notNull(),
+  receivedAt: at('received_at').notNull().defaultNow(),
+});
+
+/**
+ * Block removals, recorded before Stripe is asked, so a repeated confirmation can prove the removal
+ * it restores was real: the size it started from and the period whose paid blocks it keeps.
+ */
+export const blockRemovals = pgTable('block_removals', {
+  id: uuid('id').primaryKey(), // the confirmation's operation ID
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  subscriptionId: text('subscription_id').notNull(),
+  fromBlocks: integer('from_blocks').notNull(),
+  keepBlocks: integer('keep_blocks').notNull(), // blocks held until the period ends
+  until: at('until').notNull(),
+  createdAt: at('created_at').notNull().defaultNow(),
+});
+
+/** Requests to grow past the self-service storage limit, reviewed in the admin panel. */
+export const capacityRequests = pgTable('capacity_requests', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  blocks: integer('blocks').notNull(), // total blocks asked for
+  note: text('note'),
+  status: text('status').$type<'pending' | 'approved' | 'declined'>().notNull().default('pending'),
+  createdAt: at('created_at').notNull().defaultNow(),
+  decidedAt: at('decided_at'),
+}, (t) => [index('capacity_requests_status_idx').on(t.status, t.createdAt)]);
 
 export const invites = pgTable('invites', {
   code: text('code').primaryKey(),

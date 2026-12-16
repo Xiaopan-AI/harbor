@@ -11,7 +11,7 @@ export const wasabi: Article = {
   checked: '2026-12-16',
   rows: [
     { label: 'Price', harbor: harborPrice(), them: '$7.99 per TB a month' },
-    { label: 'Minimum charge', harbor: 'None; 256 MB free', them: '1 TB a month ($7.99), whatever you store' },
+    { label: 'Minimum charge', harbor: 'None; 1 GB free', them: '1 TB a month ($7.99), whatever you store' },
     { label: 'Deleting a backup early', harbor: 'Free', them: 'Billed as if kept 90 days' },
     { label: 'Free to start', harbor: HARBOR.free, them: '30-day trial' },
     { label: 'Restoring your backups', harbor: 'Free', them: 'Free while monthly downloads stay at or below what you store' },

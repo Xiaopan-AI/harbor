@@ -21,7 +21,7 @@ export const hetznerObjectStorage: Article = {
   costs: [{ gb: 100, them: '€6.49' }, { gb: 500, them: '€6.49' }, { gb: 1000, them: '€6.49' }, { gb: 2000, them: 'about €12.75' }],
   costNote: 'Hetzner: €6.49 including 1 TB, then about €6.26 per TB; 1 TB of downloads a month included.',
   chooseHarbor: [
-    'You keep up to 500 GB: €2.99 a month plus VAT instead of €6.49, and under 256 MB is free. At 1 TB it is €5.97 against €6.49.',
+    'You keep up to 500 GB: €2.99 a month plus VAT instead of €6.49, and under 1 GB is free. At 1 TB it is €5.97 against €6.49.',
     'You want your backups encrypted without setting anything up.',
     'You want a separate key per server without writing policies.',
   ],
@@ -41,7 +41,7 @@ export const hetznerObjectStorage: Article = {
       <p>A Hetzner key opens every bucket in its project. Limiting it to one bucket, or to read only, means writing access policies. On harbr.one you create a read-only or read-and-write key per server in one click, and revoke it just as fast.</p>
 
       <h2>The €6.49 floor</h2>
-      <p>Hetzner charges its base price as soon as a bucket exists, even an empty one, and has no free tier. Most people's backups fit comfortably in 500 GB, which is €2.99 a month plus VAT on harbr.one, and anything under 256 MB is free.</p>
+      <p>Hetzner charges its base price as soon as a bucket exists, even an empty one, and has no free tier. Most people's backups fit comfortably in 500 GB, which is €2.99 a month plus VAT on harbr.one, and anything under 1 GB is free.</p>
 
       <h2>Where Hetzner is better</h2>
       <p>Hetzner can lock backups against deletion, keeps your data in its EU data centres, and grows to many terabytes without a review step. If your servers already run at Hetzner and your backup tool encrypts before uploading, it is a strong choice.</p>

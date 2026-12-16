@@ -1,0 +1,82 @@
+// Paid plans: pure rules shared by the billing pages, the Stripe sync and the admin panel.
+// Storage is sold in 250 GB blocks. The first purchase is two blocks (500 GB); each further block
+// adds 250 GB. Prices exclude VAT, which Stripe adds at checkout.
+
+export const MIN_PAID_BLOCKS = 2;
+/** Accounts can grow to this many blocks (1 TB) on their own; beyond it they ask for a review. */
+export const SELF_SERVICE_MAX_BLOCKS = 4;
+export const WITHDRAWAL_DAYS = 14;
+
+export const FIRST_STEP_CENTS = 299; // two blocks
+export const BLOCK_CENTS = 149;      // each further block
+
+/** Monthly price in euro cents, before VAT, for a subscription of this many blocks. */
+export const monthlyCents = (blocks: number) =>
+  blocks < MIN_PAID_BLOCKS ? 0 : FIRST_STEP_CENTS + (blocks - MIN_PAID_BLOCKS) * BLOCK_CENTS;
+
+export const formatEuros = (cents: number) => `€${(cents / 100).toFixed(2)}`;
+
+/** Stripe statuses in which the customer keeps their paid storage. past_due: Stripe is still retrying. */
+export const LIVE_STATUSES = new Set(['active', 'trialing', 'past_due']);
+
+export type Entitlement = { status: string | null; quantity: number; heldBlocks: number; heldUntil: Date | null };
+
+/**
+ * Blocks the account may use now. A removed block stays usable until the end of the period the
+ * customer already paid for (heldBlocks/heldUntil); after that only the subscribed quantity counts.
+ */
+export function entitledBlocks(e: Entitlement, now = new Date()): number {
+  if (!e.status || !LIVE_STATUSES.has(e.status)) return 0;
+  const held = e.heldUntil && e.heldUntil > now ? e.heldBlocks : 0;
+  return Math.max(e.quantity, held);
+}
+
+export const maxBlocksFor = (override: number | null) => Math.max(override ?? 0, SELF_SERVICE_MAX_BLOCKS);
+
+export const withinWithdrawal = (startedAt: Date | null, now = new Date()) =>
+  !!startedAt && now.getTime() - startedAt.getTime() < WITHDRAWAL_DAYS * 86_400_000;
+
+export type PaidInvoice = {
+  id: string;
+  /** What the customer paid, VAT included, in cents. */
+  amountPaid: number;
+  /** Already credited back after payment, in cents. */
+  credited: number;
+  /** Service periods (unix seconds) and their pre-tax amounts. */
+  lines: { amount: number; start: number; end: number }[];
+};
+
+export type RefundMode = 'unused' | 'period';
+export type RefundLine = { invoiceId: string; cents: number };
+
+/**
+ * What to refund when a subscription ends early.
+ * - unused: the share of each paid amount that covers time after `endedAt` (pro rata per second),
+ *   which is what an EU consumer withdrawing within 14 days is owed.
+ * - period: everything paid for service periods that have not ended yet.
+ * VAT is refunded in the same proportion, because the share is taken of the amount paid.
+ * `endedAt` is when the service stopped (the cancellation time once cancelled), so a retry computes
+ * the same target, and anything already credited on an invoice counts towards it: repeating a
+ * refund never pays out twice.
+ */
+export function refundPlan(invoices: PaidInvoice[], mode: RefundMode, endedAt = new Date()): RefundLine[] {
+  const t = endedAt.getTime() / 1000;
+  const plan: RefundLine[] = [];
+  for (const invoice of invoices) {
+    const available = invoice.amountPaid - invoice.credited;
+    const lines = invoice.lines.filter((l) => l.amount > 0 && l.end > l.start);
+    const total = lines.reduce((sum, l) => sum + l.amount, 0);
+    if (available <= 0 || total <= 0) continue;
+    const covered = lines.reduce((sum, l) => {
+      if (l.end <= t) return sum; // that period is over
+      const share = mode === 'period' ? 1 : Math.min(1, (l.end - Math.max(t, l.start)) / (l.end - l.start));
+      return sum + l.amount * share;
+    }, 0);
+    const target = Math.floor((invoice.amountPaid * covered) / total);
+    const cents = Math.min(available, target - invoice.credited);
+    if (cents > 0) plan.push({ invoiceId: invoice.id, cents });
+  }
+  return plan;
+}
+
+export const planTotal = (plan: RefundLine[]) => plan.reduce((sum, l) => sum + l.cents, 0);

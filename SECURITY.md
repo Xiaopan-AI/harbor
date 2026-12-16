@@ -22,12 +22,14 @@ Harbor therefore promises **encryption at rest**, not end-to-end encryption. Thi
 - **Isolation.** Each account's folder name is random (`u_` plus 16 characters), never derived from the user's identity. Bucket and object names are encrypted inside it.
 - **Internal traffic.** Web and gateway talk over the private network with a shared token compared in constant time. The gateway's admin listener (port 8090) must never be published.
 - **Sign-in** is delegated to Logto. Signing in does not create storage; redeeming a single-use invite does, and two concurrent redemptions cannot replace an account's storage.
-- **Audit log.** Key creation and revocation, bucket creation and deletion, and invite redemption are recorded.
+- **Billing.** Payments run on Stripe; card details never reach harbr.one. The webhook verifies Stripe's signature, handles each event once, and re-reads the subscription from Stripe rather than trusting the event body. More storage is granted only after its charge succeeds.
+- **Admin.** One account, named by `SUPERADMIN_ACCOUNT`, and only while Logto reports that email as verified. Every admin page and action checks this on the server; others get a 404.
+- **Audit log.** Key creation and revocation, bucket creation and deletion, invite redemption, storage changes, refunds and every admin action are recorded.
 - **Configuration** fails closed: missing, malformed or unknown settings stop the gateway, and error messages never include secret values. Ambient `RCLONE_*` variables are ignored, and rclone's remote-control API is off.
 
 ## Not built yet
 
-A content security policy, rate limits on the dashboard, re-authentication before creating keys, email notices on new keys, account deletion, and a rotation procedure for the gateway key and the storage provider's token. Track these before opening sign-ups widely.
+Transactional email (payment, quota and deletion warnings), automatic handling of lapsed accounts, a content security policy, rate limits on the dashboard, re-authentication before creating keys, email notices on new keys, account deletion, and a rotation procedure for the gateway key and the storage provider's token. Track these before opening sign-ups widely.
 
 ## Operator responsibilities
 
@@ -37,7 +39,8 @@ A content security policy, rate limits on the dashboard, re-authentication befor
 - Use a storage account dedicated to Harbor: the provider token can reach the whole account, not only `HARBOR_ROOT`.
 - Treat the gateway's `/data` volume as sensitive: multipart uploads are spooled there unencrypted until they complete.
 - Treat logs as sensitive and set a retention period.
-- Google Tag Manager (`GTM_ID`) runs on every page except Access keys, and anyone who can publish to that container can run code on those pages, including the signed-in dashboard. The keys page, where a new secret is shown, never loads it, and it is entered and left with full page loads, so it never shares a browser page with a running Tag Manager, even after the Back button. Limit who can publish to the container, and keep it to tags you trust.
+- Protect the Stripe secret key like the database, and the administrator's Google account like both: whoever signs in as `SUPERADMIN_ACCOUNT` can refund customers and create invites and discount codes. Turn on two-factor sign-in for that account.
+- Google Tag Manager (`GTM_ID`) runs on every page except Access keys and the admin panel, and anyone who can publish to that container can run code on those pages, including the signed-in dashboard. Those two pages, where new secrets are shown and refunds are made, never load it, and they are entered and left with full page loads, so they never share a browser page with a running Tag Manager, even after the Back button. Limit who can publish to the container, and keep it to tags you trust.
 - Run the containers unprivileged with dropped capabilities, and keep the base images' pinned digests current.
 
 ## Durability

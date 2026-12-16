@@ -19,7 +19,8 @@ Runtime npm dependencies, each with its license file in `node_modules`:
 | pg | MIT |
 | zod | MIT |
 | server-only | MIT |
+| stripe | MIT |
 
 Their transitive dependencies are listed in `web/package-lock.json`. The IBM Plex Sans and IBM Plex Mono fonts are downloaded at build time and served by the app under the SIL Open Font License 1.1. The base image is the same Node.js and Debian image as the gateway's.
 
-Harbor is not affiliated with or endorsed by pCloud, Amazon Web Services, Logto, Coolify or Dokploy.
+Harbor is not affiliated with or endorsed by pCloud, Amazon Web Services, Logto, Stripe, Coolify or Dokploy.

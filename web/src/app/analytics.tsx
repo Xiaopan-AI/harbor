@@ -4,12 +4,13 @@ import Script from 'next/script';
 import { usePathname } from 'next/navigation';
 
 /**
- * Pages that never run Google Tag Manager: the access keys page shows a new key's secret.
+ * Pages that never run Google Tag Manager: the access keys page shows a new key's secret, and
+ * the admin panel can refund customers and create discount codes.
  * They must be entered and left with full page loads: entering client-side would carry over a
  * running Tag Manager, and leaving client-side would start one in the same page, where it stays
  * when Back returns to the excluded page. Use AppLink for links that can appear on them.
  */
-export const NO_ANALYTICS = ['/keys'];
+export const NO_ANALYTICS = ['/keys', '/admin'];
 export const withoutAnalytics = (path: string) => NO_ANALYTICS.some((p) => path === p || path.startsWith(`${p}/`));
 
 /** A Link that becomes a plain <a> (a full page load) when leaving or entering a page above. */

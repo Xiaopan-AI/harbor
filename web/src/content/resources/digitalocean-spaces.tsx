@@ -21,7 +21,7 @@ export const digitaloceanSpaces: Article = {
   costs: [{ gb: 100, them: '$5.00' }, { gb: 500, them: '$9.31' }, { gb: 1000, them: '$18.63' }, { gb: 2000, them: '$37.25' }],
   costNote: 'DigitalOcean: $5 including 250 GiB, then $0.02 per GiB; 1,024 GiB of downloads a month included.',
   chooseHarbor: [
-    'You want to start free, without a card, and pay only when you outgrow 256 MB.',
+    'You want to start free, without a card, and pay only when you outgrow 1 GB.',
     'You keep more than 250 GiB: 500 GB is €2.99 and 1 TB €5.97 a month plus VAT, against $9.31 and $18.63.',
     'You want keys that expire on their own, for temporary servers.',
   ],
@@ -35,7 +35,7 @@ export const digitaloceanSpaces: Article = {
       <p>DigitalOcean Spaces is one of the friendlier storage services: one price, no request fees and a control panel that makes sense. It is a fair benchmark. Here is where harbr.one differs.</p>
 
       <h2>Price</h2>
-      <p>Spaces costs $5 a month for 250 GiB, billed while any bucket exists, and DigitalOcean does not refund. Beyond that it is $0.02 per GiB, so 1 TB comes to about $18.63 a month. harbr.one starts free with 256 MB and no card, so you can try a backup and a restore before paying anything. After that, 500 GB is €2.99 a month plus VAT, which is plenty for most people.</p>
+      <p>Spaces costs $5 a month for 250 GiB, billed while any bucket exists, and DigitalOcean does not refund. Beyond that it is $0.02 per GiB, so 1 TB comes to about $18.63 a month. harbr.one starts free with 1 GB and no card, so you can try a backup and a restore before paying anything. After that, 500 GB is €2.99 a month plus VAT, which is plenty for most people.</p>
 
       <h2>Keys and encryption</h2>
       <p>Both encrypt your data; harbr.one also encrypts file names, with nothing to set up. Spaces keys can be limited to one bucket, which harbr.one keys cannot. harbr.one keys can expire on a date you choose, which suits temporary servers.</p>
