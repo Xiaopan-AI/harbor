@@ -44,6 +44,10 @@ Each page under `/resources` is a file in `web/src/content/resources/` that expo
 - **Named:** user-facing copy says "harbr.one", never "Harbor".
 - **Short descriptions:** keep `description` under 160 characters, because search engines cut it there.
 
+## Pages without analytics
+
+The access keys page shows secrets, so Google Tag Manager never runs there (`NO_ANALYTICS` in `web/src/app/analytics.tsx`). Link to such pages with a plain `<a>`, not `<Link>`, so the browser loads them fresh; `web/test/analytics.test.ts` checks this.
+
 ## Before opening a pull request
 
 - Add a test that fails without your change, where one is practical.

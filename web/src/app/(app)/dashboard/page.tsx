@@ -37,7 +37,7 @@ export default async function Dashboard() {
           <div><span className="small muted">Region</span><span className="mono">us-east-1</span></div>
           <div><span className="small muted">Addressing</span><span className="mono">path-style</span></div>
         </div>
-        <p className="small muted">Sign requests with one of your <Link href="/keys">access keys</Link>.</p>
+        <p className="small muted">Sign requests with one of your <a href="/keys">access keys</a>.</p>
       </section>
 
       <section className="stack" aria-label="Buckets">
