@@ -1,19 +1,21 @@
-import { signOutAction } from '../actions';
 import { Brand } from '../brand';
-import { NavLinks } from './nav';
-import { requireTenant } from '@/lib/session';
+import { NavFoot, NavLinks } from './nav';
+import { isSuperAdmin, requireTenant } from '@/lib/session';
+import { versionLabel } from '@/lib/version';
+import { version } from '../../../package.json';
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireTenant();
+  const admin = await isSuperAdmin();
   return (
     <div className="shell">
       <nav className="nav" aria-label="Main">
-        <Brand href="/dashboard" />
-        <NavLinks />
-        <div className="nav-foot">
-          <span>{user.email}</span>
-          <form action={signOutAction}><button className="linkish" style={{ padding: 0, fontSize: 13 }} type="submit">Sign out</button></form>
+        <div className="nav-head">
+          <Brand href="/dashboard" />
+          <span className="nav-version mono">{versionLabel(version, process.env.SOURCE_COMMIT)}</span>
         </div>
+        <NavLinks />
+        <NavFoot admin={admin} email={user.email} />
       </nav>
       <main className="main">{children}</main>
     </div>

@@ -16,6 +16,15 @@ const schema = z.object({
   PUBLIC_INDEXING: z.enum(['true', 'false']).optional(),
   // Google Tag Manager container, loaded on every page when set (production only).
   GTM_ID: z.string().regex(/^GTM-[A-Z0-9]{4,12}$/).optional(),
+  // Billing. Without STRIPE_SECRET_KEY paid storage is not on sale; the other three are then ignored.
+  STRIPE_SECRET_KEY: z.string().regex(/^(sk|rk)_/).optional(), // secret or restricted key
+  STRIPE_WEBHOOK_SECRET: z.string().startsWith('whsec_').optional(),
+  STRIPE_PRICE_ID: z.string().startsWith('price_').optional(),
+  STRIPE_PORTAL_CONFIGURATION: z.string().startsWith('bpc_').optional(),
+  // The signed-in account with this verified email address sees the admin panel.
+  SUPERADMIN_ACCOUNT: z.email().optional(),
+}).refine((e) => !e.STRIPE_SECRET_KEY || (e.STRIPE_WEBHOOK_SECRET && e.STRIPE_PRICE_ID), {
+  message: 'STRIPE_WEBHOOK_SECRET and STRIPE_PRICE_ID are required with STRIPE_SECRET_KEY', path: ['STRIPE_SECRET_KEY'],
 });
 
 let parsed: z.infer<typeof schema> | undefined;

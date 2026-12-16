@@ -7,7 +7,7 @@ Small, focused pull requests are welcome. Open an issue before a substantial des
 | Path | What |
 | --- | --- |
 | `gateway/` | S3 gateway: Node (no npm dependencies) around a pinned rclone. `src/edge.mjs` is the deny-only proxy, `src/keys.mjs` the key cache and quota ledger, `src/auth-proxy.mjs` rclone's auth proxy, `src/admin.mjs` the private admin listener. |
-| `web/` | Next.js dashboard and internal API, Drizzle ORM on Postgres, Logto sign-in. Migrations are in `web/drizzle/`. |
+| `web/` | Next.js dashboard and internal API, Drizzle ORM on Postgres, Logto sign-in, Stripe billing. Migrations are in `web/drizzle/`. Billing rules (prices, limits, refunds) are pure functions in `web/src/lib/plans.ts`; Stripe calls live in `web/src/lib/stripe.ts`. |
 | `web/src/content/resources/` | The public comparison pages at `/resources`, one TypeScript file per competitor. See below. |
 | `docs/` | Configuration, deployment and the Coolify staging guide. |
 
@@ -47,7 +47,7 @@ Each page under `/resources` is a file in `web/src/content/resources/` that expo
 
 ## Pages without analytics
 
-The access keys page shows secrets, so Google Tag Manager never runs there (`NO_ANALYTICS` in `web/src/app/analytics.tsx`). Such pages are entered and left with full page loads, so they never share a browser page with a running Tag Manager: use `AppLink` (from `web/src/app/analytics.tsx`) instead of `<Link>` for links to them and for any link that can appear on them, such as the navigation. `web/test/analytics.test.ts` checks this.
+The access keys page shows secrets and the admin panel moves money, so Google Tag Manager never runs there (`NO_ANALYTICS` in `web/src/app/analytics.tsx`). Such pages are entered and left with full page loads, so they never share a browser page with a running Tag Manager: use `AppLink` (from `web/src/app/analytics.tsx`) instead of `<Link>` for links to them and for any link that can appear on them, such as the navigation. `web/test/analytics.test.ts` checks this.
 
 ## Before opening a pull request
 
@@ -58,3 +58,19 @@ The access keys page shows secrets, so Google Tag Manager never runs there (`NO_
 - Say what you tested and what still needs checking against a real storage provider or backup client.
 
 Use Conventional Commit titles, such as `fix(gateway): refuse undeclared upload sizes`. Contributions are made under the project's MIT License.
+
+## Releases
+
+The version is `version` in `web/package.json` and `gateway/package.json`; keep the two equal. It follows [semantic versioning](https://semver.org) and is shown under the logo in the signed-in sidebar, with the deployed commit when the host provides `SOURCE_COMMIT`.
+
+Work lands on `staging` through pull requests, and `staging` is released to `main`:
+
+1. In a pull request to `staging`, set the new version in both `package.json` files (and their lockfiles, with `npm version <x.y.z> --no-git-tag-version` in each directory).
+2. Open a pull request from `staging` to `main` and merge it with **Create a merge commit**, never squash or rebase, so `main` keeps `staging`'s commits and the next release shows only new work.
+3. Tag the merge commit on `main` and publish a release:
+   ```sh
+   git fetch origin && git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z
+   gh release create vX.Y.Z --generate-notes
+   ```
+
+Versions are released once, from `main`. Staging shows the upcoming version with its commit, which tells its builds apart.

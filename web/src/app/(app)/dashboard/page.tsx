@@ -22,7 +22,7 @@ export default async function Dashboard() {
             <span className="big">{usedValue}</span>
             <span className="muted" style={{ fontSize: 16 }}>{usedUnit} used of {formatBytes(quota)}</span>
           </div>
-          <Link className="btn primary" href="/billing">Add 250 GB</Link>
+          <Link className="btn primary" href="/billing">Add storage</Link>
         </div>
         <div className="meter" role="img" aria-label={`${percent} percent of storage used`}><div style={{ width: `${percent}%` }} /></div>
         <div className="row between small muted">

@@ -61,8 +61,14 @@ The web app checks its settings when it first serves a request; if any are missi
 | `HARBOR_INTERNAL_TOKEN` | Same value as the gateway's. |
 | `HARBOR_GATEWAY_ADMIN_URL` | The gateway's admin listener on the private network, e.g. `http://harbor-gateway:8090`. |
 | `HARBOR_GATEWAY_PUBLIC_KEY` | Public half of the gateway key, as PEM or base64 of the PEM. |
+| `STRIPE_SECRET_KEY` | Optional. A Stripe secret key (`sk_…`) or restricted key (`rk_…`). Without it, paid storage is not on sale and the three settings below are ignored. Use a sandbox key everywhere except production. |
+| `STRIPE_WEBHOOK_SECRET` | Required with a Stripe key. The signing secret (`whsec_…`) of the webhook endpoint `<APP_URL>/api/stripe/webhook`. |
+| `STRIPE_PRICE_ID` | Required with a Stripe key. The storage price, printed by `scripts/stripe-setup.mts`. |
+| `STRIPE_PORTAL_CONFIGURATION` | Optional. The customer-portal settings printed by `scripts/stripe-setup.mts`; without it Stripe's default portal settings apply. |
+| `SUPERADMIN_ACCOUNT` | Optional. Email address of the administrator. When that account is signed in and Logto reports the address as verified, an **Admin** link appears below the email in the navigation. Unset: no admin panel. |
 | `PUBLIC_INDEXING` | Optional. `true` lets search engines index the public pages and serves a sitemap. Unset or `false` (the default) marks every page `noindex` and disallows everything in `robots.txt`. Set it in production only. |
-| `GTM_ID` | Optional. A Google Tag Manager container ID (`GTM-…`), loaded on every page except Access keys (`/keys`), which shows new secrets and is always opened and left with a full page load, so it never shares a browser page with a running Tag Manager. Set it in production only, so staging and local visits stay out of the analytics. |
+| `GTM_ID` | Optional. A Google Tag Manager container ID (`GTM-…`), loaded on every page except Access keys (`/keys`) and the admin panel (`/admin`), which are always opened and left with a full page load, so they never share a browser page with a running Tag Manager. Set it in production only, so staging and local visits stay out of the analytics. |
+| `SOURCE_COMMIT` | Optional, read at runtime. The deployed git commit, shown next to the version under the logo (`v0.2.0 · 381a492`) so you can tell which build is running. Coolify sets it in every container by default; elsewhere, pass it yourself or leave it unset to show only the version. |
 
 Who may sign up is decided in Logto (harbr.one accepts Google accounts only). Signing in creates a login but no storage: an account gets storage only after redeeming an invite code.
 
@@ -76,9 +82,48 @@ node -e "fetch('http://127.0.0.1:3000/api/internal/cron',{method:'POST',headers:
 
 It prints `{"measured":N,"failed":N}`. Between measurements the gateway counts new uploads itself, so quotas hold even while the dashboard's numbers lag.
 
+## Billing (Stripe)
+
+Storage is sold in 250 GB blocks on one monthly euro price: the first purchase is two blocks (500 GB) for €2.99, each further block €1.49. Prices exclude VAT; Stripe Tax adds it at checkout.
+
+| Change | What happens |
+| --- | --- |
+| Buy | Stripe Checkout, 500 GB. Billing address and, for businesses, a VAT ID are collected; discount codes can be entered. |
+| Add 250 GB | Charged at once for the rest of the period (VAT included) and granted only when the payment succeeds. If the bank asks for confirmation, the customer is sent to Stripe's invoice page. Self-service up to 1 TB; beyond that the customer sends a request for review. |
+| Remove 250 GB | Takes effect from the next bill; the removed storage stays usable until the end of the paid period. 500 GB is the smallest paid plan. |
+| Cancel | In Stripe's customer portal, at the end of the period. The portal also handles cards, invoices and billing details. |
+| Withdraw | Within 14 days of starting a subscription the customer can end it at once; the unused time is refunded pro rata through credit notes. |
+| Failed payment | While Stripe retries (`past_due`) storage stays. After the last retry (`unpaid`) or cancellation, the account falls back to the free 1 GB: uploads stop if it holds more, downloads and deletes keep working. Nothing is deleted automatically. |
+
+Setting up a Stripe account (a sandbox first, then live):
+
+1. **Account settings.** Business details and VAT number on invoices. Activate Stripe Tax with your registrations (for a Finnish company: Finland, plus the EU One-Stop Shop). Under Billing, keep Smart Retries and set "after all retries fail" to **mark the subscription as unpaid**. Turn on customer emails for receipts, refunds and credit notes. In Checkout settings, turn on **limit customers to one subscription** as a second guard against double purchases.
+2. **Product, price and portal.** From the web container or a checkout of the repository:
+
+   ```sh
+   STRIPE_SECRET_KEY=sk_… APP_URL=https://harbr.one node scripts/stripe-setup.mts
+   ```
+
+   It creates the product, the price and the portal settings, or updates the portal settings if they exist, and prints `STRIPE_PRICE_ID` and `STRIPE_PORTAL_CONFIGURATION`. The product's tax code defaults to `txcd_10000000` (electronically supplied services); set `STRIPE_TAX_CODE` to use another.
+3. **Webhook.** Add an endpoint for `<APP_URL>/api/stripe/webhook` with these events: `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`, `customer.subscription.pending_update_applied`, `customer.subscription.pending_update_expired`, `invoice.paid`, `invoice.payment_failed`. Its signing secret is `STRIPE_WEBHOOK_SECRET`.
+4. Set the four `STRIPE_*` variables and redeploy.
+
+The webhook handler verifies the signature, handles each event once, and re-reads the customer's subscription from Stripe instead of trusting the event's contents, so late, repeated or out-of-order events are harmless. For local development, `stripe listen --forward-to localhost:3000/api/stripe/webhook` forwards events and prints a signing secret.
+
+## Admin panel
+
+Set `SUPERADMIN_ACCOUNT` to the administrator's email. Signed in with that verified address, the navigation shows **Admin** below the email; `/admin` is a plain 404 for everyone else, and every admin action checks again on the server. The panel shows:
+
+- **Pending reviews:** requests to grow past 1 TB. Approving raises that account's limit; the customer then adds the storage as usual.
+- **Customers:** subscription state per account, and a refund that cancels the subscription at once and refunds either the unused time or the whole current period, through Stripe credit notes.
+- **Invite codes:** create codes with a note and see which were redeemed.
+- **Discount codes:** create Stripe coupons with a customer-facing code (percent or euro amount; first bill, a number of months, or forever; optional use limit and expiry), and turn codes off.
+
+Admin actions are recorded in the audit log. The panel sits inside the dashboard, so the administrator's account needs storage of its own: redeem an invite with it first.
+
 ## Invites
 
-From the web container's terminal:
+From the admin panel, or from the web container's terminal:
 
 ```sh
 node scripts/invite.mts <count> "<note>"     # e.g. node scripts/invite.mts 5 "friends batch"

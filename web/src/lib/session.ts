@@ -1,5 +1,5 @@
 import 'server-only';
-import { redirect } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { getLogtoContext } from '@logto/next/server-actions';
 import { db, schema } from '@/db';
 import { env } from './env';
@@ -32,4 +32,20 @@ export async function requireTenant(): Promise<User & { tenant: string; wrappedP
   const user = await requireUser();
   if (!user.tenant || !user.wrappedPassword || !user.wrappedPassword2) redirect('/invite');
   return user as User & { tenant: string; wrappedPassword: string; wrappedPassword2: string };
+}
+
+/** True for the account named by SUPERADMIN_ACCOUNT, and only once Logto has verified its email. */
+export async function isSuperAdmin(): Promise<boolean> {
+  const admin = env().SUPERADMIN_ACCOUNT?.toLowerCase();
+  if (!admin) return false;
+  const context = await getLogtoContext(logtoConfig());
+  const claims = context.isAuthenticated ? context.claims : undefined;
+  return claims?.email_verified === true && claims.email?.toLowerCase() === admin;
+}
+
+/** The admin panel and every admin action call this; anyone else gets a plain 404. */
+export async function requireAdmin(): Promise<User> {
+  const user = await requireUser();
+  if (!(await isSuperAdmin())) notFound();
+  return user;
 }

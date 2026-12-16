@@ -47,6 +47,8 @@ test('formatBytes', () => {
   assert.equal(formatBytes(183_400_000_000), '183 GB');
   assert.equal(formatBytes(66_600_000_000), '66.6 GB');
   assert.equal(formatBytes(500_000_000), '500 MB');
+  assert.equal(formatBytes(1_000_000_000), '1 GB');
+  assert.equal(formatBytes(1_500_000_000_000), '1.5 TB');
 });
 
 test('wrap: only the gateway private key can read it back', () => {

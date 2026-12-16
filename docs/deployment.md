@@ -34,11 +34,12 @@ Start from a working staging setup, then for production:
 3. **Own database.** A separate Postgres database, not publicly reachable.
 4. **Hostnames.** `APP_URL=https://harbr.one`, `S3_ENDPOINT=https://s3.harbr.one`, and matching redirect URIs in Logto (`https://harbr.one/callback`, `https://harbr.one/`). `APP_URL` is also the canonical address in page metadata and the sitemap.
 5. **Search indexing and analytics.** Set `PUBLIC_INDEXING=true` and `GTM_ID` on production only. Leave it unset everywhere else, so staging stays out of search results.
-6. **Proxy for the S3 hostname.** No body size limit, no request buffering, no path or header rewriting, read and write timeouts of at least one hour. On Traefik v3, raise the entry point's `respondingTimeouts.readTimeout` (60 seconds by default). Never give port 8090 a domain.
-7. **Container hardening.** Run both containers with `--cap-drop=ALL --security-opt=no-new-privileges` and memory and PID limits; both images already run as an unprivileged user.
-8. **Scheduled task** on the web application every 5 minutes (see [configuration.md](configuration.md#scheduled-usage-measurement)).
-9. **Backups** as below, and one rehearsed restore, before inviting anyone.
-10. **Acceptance.** Run the checklist from [staging-coolify.md](staging-coolify.md#7-acceptance-checklist) against production with a test account, including a real backup and restore from your backup tool.
+6. **Billing and admin.** Run `scripts/stripe-setup.mts` with the **live** Stripe key, add the live webhook endpoint, and set the `STRIPE_*` variables and `SUPERADMIN_ACCOUNT` (see [configuration.md](configuration.md#billing-stripe)). Staging keeps sandbox keys.
+7. **Proxy for the S3 hostname.** No body size limit, no request buffering, no path or header rewriting, read and write timeouts of at least one hour. On Traefik v3, raise the entry point's `respondingTimeouts.readTimeout` (60 seconds by default). Never give port 8090 a domain.
+8. **Container hardening.** Run both containers with `--cap-drop=ALL --security-opt=no-new-privileges` and memory and PID limits; both images already run as an unprivileged user.
+9. **Scheduled task** on the web application every 5 minutes (see [configuration.md](configuration.md#scheduled-usage-measurement)).
+10. **Backups** as below, and one rehearsed restore, before inviting anyone.
+11. **Acceptance.** Run the checklist from [staging-coolify.md](staging-coolify.md#7-acceptance-checklist) against production with a test account, including a real backup and restore from your backup tool.
 
 ## Backups and recovery
 

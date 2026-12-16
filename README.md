@@ -52,7 +52,7 @@ export AWS_ACCESS_KEY_ID=HBR... AWS_SECRET_ACCESS_KEY=... AWS_DEFAULT_REGION=us-
 aws --endpoint-url https://s3.harbr.one s3 cp dump.sql.gz s3://my-backups/postgres/
 ```
 
-**Pricing on the hosted service:** 256 MB free, no card. Then 500 GB for €2.99 a month and €1.49 per extra 250 GB, plus VAT. Storage is in the United States.
+**Pricing on the hosted service:** 1 GB free, no card. Then 500 GB for €2.99 a month and €1.49 per extra 250 GB, plus VAT.
 
 ## Good to know
 

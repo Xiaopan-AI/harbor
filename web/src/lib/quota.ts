@@ -1,5 +1,5 @@
 // Storage entitlement and the access-key state the gateway enforces.
-export const FREE_BYTES = 256 * 1000 ** 2;        // 256 MB trial
+export const FREE_BYTES = 1000 ** 3;              // 1 GB free tier
 export const BLOCK_BYTES = 250 * 1000 ** 3;       // one paid block
 export const MAX_KEYS_PER_USER = 100;
 
@@ -25,5 +25,5 @@ export function formatBytes(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let value = bytes, unit = 0;
   while (value >= 1000 && unit < units.length - 1) { value /= 1000; unit++; }
-  return `${unit === 0 ? value : value.toFixed(value >= 100 ? 0 : 1)} ${units[unit]}`;
+  return `${unit === 0 ? value : value.toFixed(value >= 100 ? 0 : 1).replace(/\.0$/, '')} ${units[unit]}`; // 1 GB, not 1.0 GB
 }

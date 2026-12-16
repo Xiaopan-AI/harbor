@@ -15,7 +15,7 @@ export default async function Invite() {
       <Brand />
       <div className="stack" style={{ gap: 8 }}>
         <h1>Redeem your invite</h1>
-        <p className="muted">harbr.one is invite only for now. Enter your code to get 256 MB of storage.</p>
+        <p className="muted">harbr.one is invite only for now. Enter your code to get 1 GB of storage.</p>
       </div>
       <InviteForm />
       <form action={signOutAction}><button className="linkish" type="submit">Signed in as {user.email ?? 'your account'}. Sign out</button></form>
