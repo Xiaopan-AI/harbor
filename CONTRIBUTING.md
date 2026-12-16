@@ -29,7 +29,7 @@ npm run typecheck && npm test
 npm run build
 ```
 
-The end-to-end tests run the real gateway image with a stub web app and a local folder as storage, use synthetic keys, and clean up their containers. They never contact pCloud. CI runs all of the above on every pull request.
+The end-to-end tests run the real gateway image with a stub web app and a local folder as storage, use synthetic keys, and clean up their containers. They never contact pCloud. CI runs all of the above on every pull request and on pushes to `staging` and `main`. The deployment images only build, so CI is the only place the type check and tests run: merge only when it passes.
 
 For a database change, edit `web/src/db/schema.ts` and run `npm run db:generate` to add a migration. Migrations must keep the previous release working (add, don't rename or drop), because the old version runs during a rolling update.
 

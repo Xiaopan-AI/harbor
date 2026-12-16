@@ -108,7 +108,7 @@ Create a second application from the same repository.
 
 The base directory must be `/web`; see the note under the gateway settings if the build cannot find the Dockerfile.
 
-The image build runs the type check, the unit tests and the production build; a failing test fails the deployment. The container applies database migrations on start, before serving.
+The image build only builds; the type check and unit tests run in CI before a pull request is merged. The container applies database migrations on start, before serving.
 
 Environment variables, all **runtime only**:
 

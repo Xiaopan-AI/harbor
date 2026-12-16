@@ -23,7 +23,7 @@ S3 client  ──► s3.harbr.one  ──► gateway  (gateway/Dockerfile, port 
 
 There is no Dockerfile at the repository root; a build that fails with `open Dockerfile: no such file or directory` has the wrong base directory.
 
-The web build runs the type check, the unit tests and the production build, so a failing test fails the deployment. The web container applies database migrations before it starts serving, so a rolling update brings its schema change with it. During the rollover the old version runs against the new schema, so a migration must not remove or rename anything the previous version still uses. The migrations so far only add.
+The web image build only builds. The type check and unit tests run in CI on every pull request and on pushes to `staging` and `main`, so merge only when CI passes. The web container applies database migrations before it starts serving, so a rolling update brings its schema change with it. During the rollover the old version runs against the new schema, so a migration must not remove or rename anything the previous version still uses. The migrations so far only add.
 
 ## Production checklist
 
