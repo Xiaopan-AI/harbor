@@ -4,8 +4,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
-# The build is also the gate: types and unit tests must pass. No settings or secrets are needed here.
-RUN npm run typecheck && npm test && npm run build
+# Build only. The type check and unit tests run in CI on every pull request, before anything is merged.
+# No settings or secrets are needed here.
+RUN npm run build
 
 FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 LABEL org.opencontainers.image.title="Harbor web" \
