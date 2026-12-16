@@ -275,7 +275,9 @@ async function removeBlockLocked(tx: Tx, user: User, from: number, operation: st
 /** Paid invoices that can cover service at `anchor` (the cancellation time, or now): those created in the two months before it. */
 async function paidInvoices(subscriptionId: string, anchor: Date): Promise<PaidInvoice[]> {
   const since = Math.floor(anchor.getTime() / 1000) - 62 * 86_400;
-  const { data } = await must().invoices.list({ subscription: subscriptionId, status: 'paid', created: { gte: since }, limit: 100 });
+  // Every page: an approved large account can have far more than 100 paid invoices in a period.
+  const data = await must().invoices.list({ subscription: subscriptionId, status: 'paid', created: { gte: since }, limit: 100 })
+    .autoPagingToArray({ limit: 10_000 });
   return data.map((invoice) => ({
     id: invoice.id!, amountPaid: invoice.amount_paid, credited: invoice.post_payment_credit_notes_amount,
     lines: invoice.lines.data.map((l) => ({ amount: l.amount, start: l.period.start, end: l.period.end })),
