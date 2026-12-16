@@ -1,7 +1,5 @@
-import { signOutAction } from '../actions';
-import { AppLink } from '../analytics';
 import { Brand } from '../brand';
-import { NavLinks } from './nav';
+import { NavFoot, NavLinks } from './nav';
 import { isSuperAdmin, requireTenant } from '@/lib/session';
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -12,11 +10,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <nav className="nav" aria-label="Main">
         <Brand href="/dashboard" />
         <NavLinks />
-        <div className="nav-foot">
-          {admin && <AppLink href="/admin">Admin</AppLink>}
-          <span>{user.email}</span>
-          <form action={signOutAction}><button className="linkish" style={{ padding: 0, fontSize: 13 }} type="submit">Sign out</button></form>
-        </div>
+        <NavFoot admin={admin} email={user.email} />
       </nav>
       <main className="main">{children}</main>
     </div>

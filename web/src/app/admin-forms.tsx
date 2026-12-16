@@ -60,7 +60,7 @@ export function CouponMaker() {
   const [duration, setDuration] = useState('once');
   return (
     <form action={action} className="stack">
-      <div className="row" style={{ alignItems: 'flex-end' }}>
+      <div className="form-grid">
         <label htmlFor="coupon-code">Code
           <input id="coupon-code" name="code" type="text" className="mono" placeholder="LAUNCH50" maxLength={30} required />
         </label>
@@ -68,7 +68,7 @@ export function CouponMaker() {
           <select id="coupon-kind" name="kind" defaultValue="percent"><option value="percent">Percent</option><option value="amount">Euros</option></select>
         </label>
         <label htmlFor="coupon-value">Value
-          <input id="coupon-value" name="value" type="number" min={0.01} step={0.01} style={{ width: 90 }} required />
+          <input id="coupon-value" name="value" type="number" min={0.01} step={0.01} required />
         </label>
         <label htmlFor="coupon-duration">Applies
           <select id="coupon-duration" name="duration" value={duration} onChange={(e) => setDuration(e.target.value)}>
@@ -77,11 +77,11 @@ export function CouponMaker() {
         </label>
         {duration === 'repeating' && (
           <label htmlFor="coupon-months">Months
-            <input id="coupon-months" name="months" type="number" min={1} max={36} defaultValue={3} style={{ width: 80 }} />
+            <input id="coupon-months" name="months" type="number" min={1} max={36} defaultValue={3} />
           </label>
         )}
         <label htmlFor="coupon-max">Max uses
-          <input id="coupon-max" name="maxRedemptions" type="number" min={0} placeholder="No limit" style={{ width: 100 }} />
+          <input id="coupon-max" name="maxRedemptions" type="number" min={0} placeholder="No limit" />
         </label>
         <label htmlFor="coupon-expires">Expires
           <input id="coupon-expires" name="expires" type="date" />

@@ -20,9 +20,11 @@ p { margin: 0; text-wrap: pretty; }
 .shell { display: flex; flex-wrap: wrap; min-height: 100vh; }
 .nav { flex: 1 1 220px; padding: 28px 24px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 32px; }
 .nav-links { display: flex; flex-direction: column; gap: 4px; }
-.nav-links a { padding: 12px; border-radius: 6px; color: var(--muted); text-decoration: none; }
-.nav-links a[aria-current="page"] { background: #E6E8E1; color: var(--ink); font-weight: 500; }
-.nav-foot { margin-top: auto; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.nav-link { display: block; width: 100%; padding: 12px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.nav-link:hover { color: var(--ink); }
+.nav-link[aria-current="page"] { background: #E6E8E1; color: var(--ink); font-weight: 500; }
+.nav-foot { margin-top: auto; display: flex; flex-direction: column; gap: 4px; }
+.nav-email { padding: 8px 12px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .main { flex: 999 1 560px; min-width: 0; padding: 40px 48px 56px; }
 .main > .stack { max-width: 920px; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); text-decoration: none; }
@@ -35,6 +37,8 @@ p { margin: 0; text-wrap: pretty; }
 
 .panel { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 20px 24px; }
 .panel.strong { border-color: var(--ink); }
+.rows > * { padding: 14px 0; } .rows > * + * { border-top: 1px solid var(--line); } .rows > :first-child { padding-top: 0; } .rows > :last-child { padding-bottom: 0; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 12px; align-items: end; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 20px; }
 .facts div { display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .big { font-family: var(--font-mono), monospace; font-size: 44px; font-weight: 500; letter-spacing: -0.03em; line-height: 1; }
@@ -51,7 +55,7 @@ thead th { font-size: 13px; font-weight: 500; color: var(--muted); }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 
 label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
-input[type="text"], select { min-height: 44px; padding: 0 12px; border: 1px solid #A9ADA6; border-radius: 6px; background: #fff; color: var(--ink); font: inherit; }
+input[type="text"], input[type="number"], input[type="date"], select { min-height: 44px; padding: 0 12px; border: 1px solid #A9ADA6; border-radius: 6px; background: #fff; color: var(--ink); font: inherit; }
 .secret { flex: 1 1 280px; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 6px; background: #fff; overflow-wrap: anywhere; font-size: 14px; }
 /* Dialogs open from table cells; they must not inherit a cell's right alignment. */
 dialog { text-align: left; font-variant-numeric: normal; border: 1px solid var(--ink); border-radius: var(--radius); padding: 24px; max-width: min(440px, calc(100vw - 32px)); color: var(--ink); background: var(--panel); }
@@ -125,8 +129,10 @@ dialog::backdrop { background: rgb(16 22 28 / 0.45); }
   .prose { font-size: 16px; }
   .nav { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 14px 20px; border-right: 0; border-bottom: 1px solid var(--line); }
   .nav-links { flex-direction: row; order: 3; flex: 1 1 100%; }
-  .nav-links a { flex: 1; text-align: center; padding: 10px 6px; }
-  .nav-foot { margin: 0 0 0 auto; flex-direction: row; gap: 12px; }
+  .nav-links .nav-link { flex: 1; text-align: center; padding: 10px 6px; }
+  .nav-foot { margin: 0 0 0 auto; flex-direction: row; align-items: center; gap: 4px; }
+  .nav-foot .nav-link { width: auto; padding: 8px 10px; }
+  .nav-email { display: none; }
   .main { padding: 28px 20px 36px; }
   .big { font-size: 40px; }
 }

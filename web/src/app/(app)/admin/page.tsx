@@ -40,7 +40,7 @@ export default async function Admin() {
     <div className="stack lg">
       <h1>Admin</h1>
 
-      <section className="stack" aria-label="Pending reviews">
+      <section className="panel stack" aria-label="Pending reviews">
         <h2>Pending reviews</h2>
         {requests.length === 0 ? <p className="muted">Nothing waiting.</p> : (
           <div className="table-wrap"><table style={{ minWidth: 640 }}>
@@ -59,11 +59,11 @@ export default async function Admin() {
         )}
       </section>
 
-      <section className="stack" aria-label="Customers">
+      <section className="panel stack" aria-label="Customers">
         <h2>Customers</h2>
         {customers.length === 0 ? <p className="muted">No paying customers yet.</p> : (
-          <div className="stack">{customers.map((c) => (
-            <details key={c.id} className="panel">
+          <div className="rows">{customers.map((c) => (
+            <details key={c.id}>
               <summary className="row between" style={{ cursor: 'pointer' }}>
                 <span style={{ fontWeight: 500 }}>{c.email ?? c.id}</span>
                 <span className="small muted">{c.subscriptionStatus ?? 'no subscription'} · {TB(c.blocks)} · {formatBytes(c.usedBytes)} used · since {day(c.subscriptionStartedAt)}{c.cancelAt ? ` · ends ${day(c.cancelAt)}` : ''}</span>
