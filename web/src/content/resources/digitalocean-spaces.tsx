@@ -19,8 +19,11 @@ export const digitaloceanSpaces: Article = {
     { label: 'Versioning, Object Lock', harbor: 'Not available', them: 'Versioning through the API only; Object Lock not documented' },
     { label: 'Regions', harbor: 'One endpoint', them: '13 regions' },
   ],
+  costs: [{ gb: 100, them: '$5.00' }, { gb: 500, them: '$9.31' }, { gb: 1000, them: '$18.63' }, { gb: 2000, them: '$37.25' }],
+  costNote: 'DigitalOcean: $5 including 250 GiB, then $0.02 per GiB; 1,024 GiB of downloads a month included.',
   chooseHarbor: [
     'You want to start free, without a card, and only pay when you outgrow 256 MB.',
+    'You store more than 250 GiB: 500 GB is €2.99 and 1 TB €5.97 a month plus VAT, against $9.31 and $18.63.',
     'You want keys that expire on their own, for temporary servers and contractors.',
     'You want every file and file name encrypted with keys unique to your account by default.',
   ],
@@ -35,7 +38,7 @@ export const digitaloceanSpaces: Article = {
 
       <h2>Pricing: a flat fee either way</h2>
       <p>Spaces costs $5 a month, which includes 250 GiB of storage and 1,024 GiB of outbound transfer; extra storage is $0.02 per GiB and extra transfer $0.01 per GiB. Billing starts with your first bucket and runs while any bucket exists, and DigitalOcean does not offer refunds. A 1 TB backup set comes to about $18.63 a month, with a full restore covered by the included transfer.</p>
-      <p>harbr.one starts free with 256 MB and no card, which covers small databases and lets you test a backup and restore before paying anything. Paid storage comes in 250 GB blocks, and downloads are never charged.</p>
+      <p>harbr.one starts free with 256 MB and no card, which covers small databases and lets you test a backup and restore before paying anything. Paid storage starts at 500 GB for €2.99 a month plus VAT and grows 250 GB at a time, and downloads are never charged.</p>
 
       <h2>Keys: close, with one difference</h2>
       <p>Spaces has per-bucket keys with read or read/write/delete permissions, which is good practice and better than many providers. It does not document key expiry. harbr.one keys can be read only and can expire on a date you choose, which suits temporary servers, CI jobs and contractors; revoking takes effect on the next request. In the other direction, a harbr.one key reaches all buckets in the account, whereas a Spaces key can be limited to one bucket.</p>

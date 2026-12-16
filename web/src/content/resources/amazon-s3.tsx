@@ -20,12 +20,16 @@ export const amazonS3: Article = {
     { label: 'Versioning, Object Lock', harbor: 'Not available', them: 'Available' },
     { label: 'Durability', harbor: HARBOR.durability, them: '11 nines, data spread across multiple facilities' },
   ],
+  costs: [{ gb: 100, them: '$2.30' }, { gb: 500, them: '$11.50' }, { gb: 1000, them: '$23.00' }, { gb: 2000, them: '$46.00' }],
+  costNote: 'Amazon S3: S3 Standard in us-east-1, before request and download charges; restoring 1 TB adds about $81.',
   chooseHarbor: [
     'You back up databases from Coolify, Dokploy or cron jobs and want one endpoint and one key per server.',
     'You want a fixed bill: no request charges, no download charges, nothing to monitor.',
+    'You store hundreds of gigabytes: 500 GB is €2.99 a month plus VAT, against $11.50 on S3 Standard before downloads.',
     'You would rather not learn IAM policies to give a server access to one bucket.',
   ],
   chooseThem: [
+    'You store well under 150 GB and rarely restore: per-GB storage then costs less than harbr.one\'s €2.99 starting plan.',
     'You need Object Lock or versioning for ransomware protection or compliance.',
     'You need multi-facility durability guarantees and an SLA.',
     'Your servers already run on AWS, where traffic to S3 in the same region avoids internet egress.',
@@ -38,11 +42,11 @@ export const amazonS3: Article = {
       <h2>The restore is the expensive month</h2>
       <p>Storing backups on S3 is cheap: 100 GB in S3 Standard is about $2.30 a month in us-east-1. The bill changes the month you need the backups. AWS gives 100 GB of internet downloads a month free, shared across your whole AWS account, then charges $0.09 per GB.</p>
       <p>Take 1 TB of backups. In a quiet month that is about $23.64 on S3 Standard, including the requests from 30 nightly uploads. In the month you restore the full terabyte, it is about $104.64, because 900 GB of the download is billed at $0.09. The cheaper storage classes do not help: Standard-IA comes to about $104.80 that month because it adds a retrieval fee, and Glacier Instant Retrieval about $126.44 because each nightly dump is billed for its 90-day minimum.</p>
-      <p className="note">On harbr.one you pay for storage blocks only. Downloading your own backups, even all of them, adds nothing to the bill.</p>
+      <p className="note">On harbr.one you pay for storage only. Downloading your own backups, even all of them, adds nothing to the bill.</p>
 
       <h2>No ceiling on the bill</h2>
       <p>AWS Budgets can email you when spending passes a threshold, but it does not stop S3 from accruing charges, and AWS notes its data refreshes up to three times a day, so costs can run before you are told. A misconfigured backup job that re-uploads in a loop, or a key that leaks, is billed as it happens.</p>
-      <p>harbr.one works the other way round. Your storage is the blocks you hold. When an upload would go past them it is refused with a <code>QuotaExceeded</code> error, and reading and deleting keep working. A runaway job can fill your space; it cannot raise your bill.</p>
+      <p>harbr.one works the other way round. Your storage is the space you pay for. When an upload would go past them it is refused with a <code>QuotaExceeded</code> error, and reading and deleting keep working. A runaway job can fill your space; it cannot raise your bill.</p>
 
       <h2>One key per server, without IAM</h2>
       <p>Good practice is one credential per server, limited to what that server needs. On AWS that means creating an IAM user, writing a policy that grants <code>s3:ListBucket</code> on the bucket and object actions on <code>bucket/*</code>, attaching it, then creating an access key. Each IAM user can hold two keys, and AWS itself warns that long-term access keys are a security risk and recommends roles instead, which most self-hosted backup tools cannot use.</p>

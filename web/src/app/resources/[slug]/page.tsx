@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ARTICLES, articleBySlug } from '@/content/resources';
 import { formatDate } from '@/content/resources/format';
-import { HARBOR } from '@/content/resources/harbor';
+import { HARBOR, harborMonthly, SELF_SERVICE_GB } from '@/content/resources/harbor';
 import { absolute, SITE_NAME } from '@/lib/site';
 import { signInAction } from '../../actions';
 import { JsonLd, SiteFooter, SiteHeader } from '../../site';
@@ -53,6 +53,22 @@ export default async function ResourceArticle({ params }: Props) {
                 </tbody>
               </table>
             </div>
+          </section>
+
+          <section aria-labelledby="costs">
+            <h2 id="costs">What it costs each month</h2>
+            <div className="table-wrap">
+              <table className="compare">
+                <thead><tr><th scope="col">Stored</th><th scope="col">harbr.one</th><th scope="col">{article.competitor}</th></tr></thead>
+                <tbody>
+                  {article.costs.map((c) => (
+                    <tr key={c.gb}><th scope="row">{c.gb >= 1000 ? `${c.gb / 1000} TB` : `${c.gb} GB`}</th>
+                      <td>{harborMonthly(c.gb)}{c.gb > SELF_SERVICE_GB ? '*' : ''}</td><td>{c.them}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="small muted" style={{ marginTop: 10 }}>Storage only, before VAT or sales tax. harbr.one: the 500 GB plan, then 250 GB steps, in euros, with no request or download fees{article.costs.some((c) => c.gb > SELF_SERVICE_GB) ? '; *above 1 TB after a quick review' : ''}. Euro and dollar prices are shown as charged, not converted. {article.costNote}</p>
           </section>
 
           <div className="prose">{article.body}</div>

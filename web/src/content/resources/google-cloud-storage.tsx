@@ -20,12 +20,16 @@ export const googleCloudStorage: Article = {
     { label: 'Encryption at rest', harbor: 'Always on, keys unique to your account', them: 'Always on; customer-managed keys available' },
     { label: 'Versioning, retention lock', harbor: 'Not available', them: 'Available' },
   ],
+  costs: [{ gb: 100, them: '$1.86' }, { gb: 500, them: '$9.31' }, { gb: 1000, them: '$18.63' }, { gb: 2000, them: '$37.25' }],
+  costNote: 'Google: Standard storage in us-central1 at $0.02 per GiB, converted to GB, before the 5 GB free allowance, operations and downloads; restoring 1 TB adds about $108.',
   chooseHarbor: [
     'Your backup tool only speaks S3 and you want a native S3 endpoint, not an interoperability layer.',
     'You want deleting an old backup to stop its charges straight away.',
     'You want restores that cost nothing extra and a bill that cannot run away.',
+    'You store hundreds of gigabytes: 500 GB is €2.99 a month plus VAT, against about $9.31 in Standard storage before downloads.',
   ],
   chooseThem: [
+    'You store well under 150 GB and rarely restore: per-GB storage then costs less than harbr.one\'s €2.99 starting plan.',
     'Your workloads already run on Google Cloud and can reach Cloud Storage without internet egress.',
     'You need bucket retention locks, versioning or customer-managed encryption keys.',
     'You need multi-region storage with Google\'s SLA.',
@@ -40,7 +44,7 @@ export const googleCloudStorage: Article = {
 
       <h2>What a restore costs</h2>
       <p>Storage is cheap: 100 GiB of Standard storage in us-central1 is $2 a month. Downloads to the internet cost $0.12 per GiB for the first 10 TiB, after an always-free 100 GB a month from North America. A full restore of 1 TB of backups therefore comes to about $108 in egress alone, and the month totals about $128.64 with storage and operations. The colder classes do not help with nightly backups: Nearline adds a retrieval fee, and Coldline bills each nightly dump for 90 days.</p>
-      <p className="note">On harbr.one you pay for storage blocks only. Downloading your backups adds nothing.</p>
+      <p className="note">On harbr.one you pay for storage only. Downloading your backups adds nothing.</p>
 
       <h2>Soft delete keeps the meter running</h2>
       <p>Since soft delete arrived, it is enabled by default on every bucket with a 7-day retention, and soft-deleted objects keep accruing storage charges until it ends. For rotating nightly dumps that means you pay for roughly a week of backups you already deleted: about 21 GB-months extra on a 3 GB nightly dump, 231 GB-months on a 33 GB one. You can turn it off per bucket, but you have to know to.</p>

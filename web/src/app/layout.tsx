@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { IBM_Plex_Mono, IBM_Plex_Sans } from 'next/font/google';
+import Script from 'next/script';
+import { env } from '@/lib/env';
 import { indexable, SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE, siteUrl } from '@/lib/site';
 import './globals.css';
 
@@ -26,7 +28,24 @@ export const viewport: Viewport = { width: 'device-width', initialScale: 1, them
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${sans.variable} ${mono.variable}`}>
-      <body>{children}</body>
+      <body>
+        {children}
+        <Analytics />
+      </body>
     </html>
+  );
+}
+
+/** Google Tag Manager on every page, when GTM_ID is set. Staging and local copies leave it unset. */
+function Analytics() {
+  const id = env().GTM_ID;
+  if (!id) return null;
+  return (
+    <>
+      <Script id="gtm-init" strategy="afterInteractive">
+        {"window.dataLayer = window.dataLayer || []; function gtag(){dataLayer.push(arguments);} gtag('js', new Date());"}
+      </Script>
+      <Script id="gtm" strategy="afterInteractive" src={`https://www.googletagmanager.com/gtm.js?id=${id}`} />
+    </>
   );
 }

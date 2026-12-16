@@ -38,7 +38,8 @@ For a database change, edit `web/src/db/schema.ts` and run `npm run db:generate`
 Each page under `/resources` is a file in `web/src/content/resources/` that exports an `Article` and is listed in `index.ts`. The rules:
 
 - **Sourced:** every claim about a competitor comes from that competitor's own pages, listed in `sources`, with the date in `checked`. Update `checked` and `updated` whenever you re-verify prices.
-- **Fair:** fill in `chooseThem` with real reasons to pick the competitor, and say where it is better. Don't call harbr.one cheaper while `HARBOR.blockPrice` is unset.
+- **Fair:** fill in `chooseThem` with real reasons to pick the competitor, and say where it is better, including the sizes at which it costs less.
+- **Costs:** `costs` gives the competitor's monthly storage price at 100 GB, 500 GB, 1 TB and 2 TB, before tax, in its own currency; harbr.one's side is computed from `harborMonthly`. Say what the figure leaves out in `costNote`. Euro and dollar prices are not converted, so never call harbr.one cheaper where the two are close.
 - **Consistent:** take harbr.one's own facts from `harbor.ts`, and change them there when the service changes.
 - **Named:** user-facing copy says "harbr.one", never "Harbor".
 - **Short descriptions:** keep `description` under 160 characters, because search engines cut it there.

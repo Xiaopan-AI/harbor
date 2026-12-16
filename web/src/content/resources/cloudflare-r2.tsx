@@ -19,12 +19,16 @@ export const cloudflareR2: Article = {
     { label: 'Versioning, Object Lock', harbor: 'Not available', them: 'No S3 versioning or Object Lock; R2\'s own bucket lock rules instead' },
     { label: 'Signup', harbor: 'Invite and Google sign-in', them: 'Cloudflare account and an R2 subscription checkout' },
   ],
+  costs: [{ gb: 100, them: '$1.67' }, { gb: 500, them: '$9.07' }, { gb: 1000, them: '$18.32' }, { gb: 2000, them: '$36.82' }],
+  costNote: 'Cloudflare: $0.0185 per GB, the price for new subscribers from 1 January 2027, after the free 10 GB and before request charges; downloads are free.',
   chooseHarbor: [
     'You only want backup storage, not a Cloudflare account with an R2 subscription to manage.',
     'You prefer a bill with no per-request line items.',
     'You want a price that is not about to change.',
+    'You store hundreds of gigabytes: 500 GB is €2.99 a month plus VAT, against about $9.07 at R2\'s 2027 price.',
   ],
   chooseThem: [
+    'You store well under 150 GB: R2\'s per-GB price, with free downloads, then costs less than harbr.one\'s €2.99 starting plan.',
     'You already use Cloudflare and want storage next to Workers and the CDN.',
     'You serve files publicly and free egress at global scale matters.',
     'You need retention locks (R2 bucket lock rules) or a choice of EU or US jurisdiction.',

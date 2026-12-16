@@ -27,6 +27,7 @@ test('articles follow the content rules', () => {
     assert.ok(urls.length >= 3, `${f}: needs sources`);
     for (const u of urls) assert.match(u, /^https:\/\//, `${f}: ${u}`);
     assert.ok(/chooseThem: \[\s*'/.test(src), `${f}: say when the competitor is the better pick`);
+    assert.ok(/costs: \[\{ gb: 100,/.test(src) && /costNote: '/.test(src), `${f}: needs the monthly cost table and its note`);
     assert.doesNotMatch(src.replace(/^import .*$/gm, ''), /\bHarbor\b/, `${f}: say "harbr.one", not "Harbor"`);
   }
 });

@@ -19,8 +19,10 @@ export const idriveE2: Article = {
     { label: 'Versioning, Object Lock', harbor: 'Not available', them: 'Available (chosen at bucket creation)' },
     { label: 'Signup', harbor: 'Invite and Google sign-in', them: 'Phone verification by one-time code' },
   ],
+  costs: [{ gb: 100, them: '$6.00' }, { gb: 500, them: '$6.00' }, { gb: 1000, them: '$6.00' }, { gb: 2000, them: '$12.00' }],
+  costNote: 'IDrive: pay as you go with a 1 TB minimum; yearly plans cost less. Downloads up to three times your stored data are free.',
   chooseHarbor: [
-    'You store well under 1 TB and do not want to pay for a full terabyte.',
+    'You store well under 1 TB: 500 GB on harbr.one is €2.99 a month plus VAT, not a full terabyte at $6.',
     'You want encryption without having to remember a checkbox on every bucket.',
     'You would rather not hand over a phone number to get started.',
   ],
@@ -34,7 +36,7 @@ export const idriveE2: Article = {
       <p>IDrive e2 is one of the cheapest S3-compatible services: $6 per TB a month pay as you go, less on yearly plans, no request fees and free downloads up to three times what you store. Coolify lists it. Its feature list is long, too. The differences with harbr.one are in minimums and defaults.</p>
 
       <h2>A 1 TB floor</h2>
-      <p>IDrive's pricing FAQ is explicit: pay-as-you-go accounts pay a minimum of $6 for 1 TB, and if you store less you are still charged for the whole terabyte. For a few databases whose compressed dumps add up to 100 GB, that is $6 a month for 100 GB. harbr.one starts free with 256 MB and sells 250 GB blocks.</p>
+      <p>IDrive's pricing FAQ is explicit: pay-as-you-go accounts pay a minimum of $6 for 1 TB, and if you store less you are still charged for the whole terabyte. For a few databases whose compressed dumps add up to 100 GB, that is $6 a month for 100 GB. On harbr.one those 100 GB fit the 500 GB plan, €2.99 a month plus VAT, and anything under 256 MB is free.</p>
 
       <h2>Encryption is a checkbox</h2>
       <p>On IDrive e2, default encryption is something you enable per bucket when you create it, marked "recommended". Leave it unticked and that bucket's backups are stored unencrypted. On harbr.one there is no checkbox: every file's contents and name are encrypted with keys unique to your account before reaching the storage provider. Neither service is end-to-end; for that, encrypt before upload.</p>

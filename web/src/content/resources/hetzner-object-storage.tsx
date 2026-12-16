@@ -19,10 +19,12 @@ export const hetznerObjectStorage: Article = {
     { label: 'Locations', harbor: 'One endpoint', them: 'Falkenstein, Nuremberg, Helsinki (EU only)' },
     { label: 'Redundancy', harbor: HARBOR.durability, them: 'Erasure-coded in a single data centre per bucket' },
   ],
+  costs: [{ gb: 100, them: '€6.49' }, { gb: 500, them: '€6.49' }, { gb: 1000, them: '€6.49' }, { gb: 2000, them: 'about €12.75' }],
+  costNote: 'Hetzner: €6.49 including 1 TB, then about €6.26 per TB; 1 TB of downloads a month included.',
   chooseHarbor: [
     'You want encryption at rest without managing SSE-C keys in every backup job.',
     'You want a separate, read-only or expiring key per server without writing bucket policies.',
-    'You have little data and want to start free instead of paying €6.49 for an empty bucket.',
+    'You store up to 500 GB: €2.99 a month plus VAT instead of €6.49, and anything under 256 MB is free.',
   ],
   chooseThem: [
     'Price per terabyte is what matters most: 1 TB with 1 TB of downloads for €6.49 is very low.',
@@ -42,7 +44,7 @@ export const hetznerObjectStorage: Article = {
       <p>On harbr.one you create a key per server in one step, choose read only or read and write, optionally set an expiry, and revoke it instantly. Note that a harbr.one key always covers the whole account; separate projects get separate accounts.</p>
 
       <h2>The €6.49 floor</h2>
-      <p>Hetzner charges its base price for every hour in which at least one bucket exists, even if it is empty, capped at €6.49 a month, and there is no free tier. For a small database whose compressed dumps fit in a few hundred megabytes, harbr.one's free 256 MB costs nothing.</p>
+      <p>Hetzner charges its base price for every hour in which at least one bucket exists, even if it is empty, capped at €6.49 a month, and there is no free tier. For a small database whose compressed dumps fit in a few hundred megabytes, harbr.one's free 256 MB costs nothing, and up to 500 GB costs €2.99 a month plus VAT.</p>
 
       <h2>Where Hetzner is better</h2>
       <p>Besides price, Hetzner offers versioning and Object Lock, so backups can be made undeletable for a period, which harbr.one cannot. Its data stays in EU data centres, which some teams require. If your servers already run at Hetzner and you are comfortable encrypting backups yourself, for example with restic, Hetzner Object Storage is a strong choice.</p>

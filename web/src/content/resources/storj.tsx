@@ -19,9 +19,11 @@ export const storj: Article = {
     { label: 'S3 compatibility notes', harbor: 'Backup subset; no lifecycle rules', them: 'No lifecycle API; docs note boto3 (and so aws-cli) issues after 1.35.99' },
     { label: 'Versioning, Object Lock', harbor: 'Not available', them: 'Available' },
   ],
+  costs: [{ gb: 100, them: '$5.00' }, { gb: 500, them: '$5.00' }, { gb: 1000, them: '$7.00' }, { gb: 2000, them: '$14.00' }],
+  costNote: 'Storj: Standard tier at $7 per TB with a $5 monthly minimum, before download fees ($7 per TB); files deleted within 30 days are billed for the full 30.',
   chooseHarbor: [
     'You rotate nightly dumps and do not want to pay for 30 days of every file you delete sooner.',
-    'Your backups are small and a $5 monthly minimum would be most of the bill.',
+    'You store under about 700 GB, where Storj\'s $5 monthly minimum applies: harbr.one\'s 500 GB plan is €2.99 plus VAT.',
     'You want restores that cost nothing and plain S3 behaviour from the AWS CLI.',
   ],
   chooseThem: [
@@ -37,7 +39,7 @@ export const storj: Article = {
       <p>With Storj's native tools, the encryption passphrase stays with you. Through the hosted S3-compatible gateway, which is what S3 backup tools use, your access grant, including the material needed to decrypt, is registered with Storj's service, encrypted under your S3 access key, and Storj's gateway decrypts data on your behalf. Storj documents this design openly. It means that over S3, Storj and harbr.one sit in a similar place: encrypted at rest, readable by the service while it handles your request. For true end-to-end encryption on either, encrypt before upload, or run Storj's gateway yourself.</p>
 
       <h2>Minimums that hit backup rotation</h2>
-      <p>Storj's Standard tier has a $5 monthly minimum that is not a usage credit, so a 100 GB backup set costs $5 even though its usage is about $1.40. Objects also have a 30-day minimum retention: delete a nightly dump after 7 days and you pay for the remaining 23. Many backup setups keep only a week or two of dailies.</p>
+      <p>Storj's Standard tier has a $5 monthly minimum that is not a usage credit, so a 100 GB backup set costs $5 even though its usage is about $1.40. On harbr.one it fits the 500 GB plan, €2.99 a month plus VAT. Objects also have a 30-day minimum retention: delete a nightly dump after 7 days and you pay for the remaining 23. Many backup setups keep only a week or two of dailies.</p>
       <p>harbr.one has no minimum duration and no minimum charge: deleting a backup frees its space immediately, and the first 256 MB is free.</p>
 
       <h2>Compatibility details</h2>

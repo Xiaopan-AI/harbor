@@ -3,11 +3,11 @@
  * Keep every statement true for the service as deployed today.
  */
 export const HARBOR = {
-  /** Price of one 250 GB block per month, e.g. '$5'. null until blocks go on sale. */
-  blockPrice: null as string | null,
+  /** Monthly prices, excluding VAT (added at checkout for the customer's country). */
+  price: '€2.99 a month for 500 GB, then €1.49 per extra 250 GB (plus VAT)',
   free: '256 MB free, no card',
-  paid: '250 GB blocks',
-  billing: 'Storage blocks only; no per-request or download fees',
+  paid: '500 GB to start, then 250 GB at a time',
+  billing: 'Storage only; no per-request or download fees',
   minimums: 'None: no minimum storage duration and no deletion fees',
   encryption: 'Always on: contents and names encrypted with keys unique to your account before they reach the storage provider (encryption at rest, not end-to-end)',
   keys: 'Up to 100 per account, each read-only or read/write, optional expiry, instant revocation',
@@ -18,4 +18,13 @@ export const HARBOR = {
   access: 'Invite only for now',
 } as const;
 
-export const harborPrice = () => (HARBOR.blockPrice ? `${HARBOR.blockPrice} per 250 GB block per month` : 'Announced when paid blocks go on sale');
+export const harborPrice = () => HARBOR.price;
+
+/** Monthly price in euros before VAT for storing `gb` gigabytes: the 500 GB plan, then 250 GB steps. */
+export function harborMonthly(gb: number): string {
+  const blocks = Math.max(2, Math.ceil(gb / 250));
+  return `€${((299 + (blocks - 2) * 149) / 100).toFixed(2)}`;
+}
+
+/** Up to this many gigabytes an account grows on its own; beyond it after a quick review. */
+export const SELF_SERVICE_GB = 1000;

@@ -19,6 +19,8 @@ export const backblazeB2: Article = {
     { label: 'Object Lock', harbor: 'Not available', them: 'Governance and compliance modes, legal hold' },
     { label: 'Regions', harbor: 'One endpoint', them: '4 regions; fixed per account at signup' },
   ],
+  costs: [{ gb: 100, them: '$0.63' }, { gb: 500, them: '$3.41' }, { gb: 1000, them: '$6.88' }, { gb: 2000, them: '$13.83' }],
+  costNote: 'Backblaze: $6.95 per TB after the first 10 GB; downloads up to three times your stored data are free.',
   chooseHarbor: [
     'You want encryption, including file names, on by default without remembering to switch it on per bucket.',
     'You want a deleted backup to stop counting at once, without setting up lifecycle rules in a separate console.',
@@ -26,6 +28,7 @@ export const backblazeB2: Article = {
   ],
   chooseThem: [
     'Price per terabyte decides it: $6.95 per TB with free requests is very hard to beat.',
+    'You store a few hundred gigabytes or less: at B2\'s per-GB price that costs less than harbr.one\'s €2.99 starting plan.',
     'You need Object Lock to make backups undeletable for a period.',
     'You want keys limited to one bucket or one folder prefix.',
     'You need a choice of US, Canadian or EU regions.',

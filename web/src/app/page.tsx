@@ -19,7 +19,7 @@ export const metadata: Metadata = {
 const FAQ = [
   { q: 'Which backup tools work with harbr.one?', a: 'Anything that writes to S3-compatible storage: Coolify and Dokploy database backups, restic, rclone, Kopia, pg_dump scripts with the AWS CLI, and most backup plugins. Use path-style addressing and the region us-east-1.' },
   { q: 'Is my data encrypted?', a: 'Yes. File contents and names are encrypted with keys unique to your account before they reach the storage provider. This is encryption at rest, not end-to-end: for zero-knowledge backups, also encrypt before uploading, as restic and Kopia do by default.' },
-  { q: 'How does pricing work?', a: 'Every account starts with 256 MB free, no card needed. Paid storage comes in 250 GB blocks: the first block raises your total to 250 GB and each further block adds another 250 GB. You pay for storage only, with no per-request or download fees.' },
+  { q: 'How does pricing work?', a: 'Every account starts with 256 MB free, no card needed. Paid storage starts at 500 GB for €2.99 a month, and each further 250 GB adds €1.49 a month, with more than 1 TB after a quick review. Prices exclude VAT. You pay for storage only, with no per-request or download fees.' },
   { q: 'Can I give each server its own key?', a: 'Yes. Create a key per server, make it read only or set an expiry, and revoke it in one click. Revoking takes effect on the very next request.' },
   { q: 'What is not supported?', a: 'harbr.one covers what backups need, not all of Amazon S3: there is no versioning, Object Lock, lifecycle rules, bucket policies or public buckets. Files are shared only through signed links that expire within 7 days.' },
 ];

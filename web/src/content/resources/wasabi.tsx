@@ -19,9 +19,11 @@ export const wasabi: Article = {
     { label: 'Per-server keys', harbor: 'One click: read-only or read/write, optional expiry', them: 'Sub-users with an IAM policy per bucket, then keys' },
     { label: 'Versioning, Object Lock', harbor: 'Not available', them: 'Available (Object Lock only at bucket creation)' },
   ],
+  costs: [{ gb: 100, them: '$7.99' }, { gb: 500, them: '$7.99' }, { gb: 1000, them: '$7.99' }, { gb: 2000, them: '$15.98' }],
+  costNote: 'Wasabi: pay as you go with a 1 TB minimum, before the 90-day minimum storage charge, which brings 1 TB rotated after 30 days to about $23.81.',
   chooseHarbor: [
     'You keep less than 90 days of backups and do not want to pay for 90 days of each one.',
-    'You store well under 1 TB and do not want to pay for a full terabyte.',
+    'You store well under 1 TB: 500 GB on harbr.one is €2.99 a month plus VAT, not a full terabyte at $7.99.',
     'You want per-server keys without writing IAM policies.',
   ],
   chooseThem: [
@@ -35,10 +37,10 @@ export const wasabi: Article = {
 
       <h2>Every object is billed for 90 days</h2>
       <p>On pay-as-you-go, Wasabi has a 90-day minimum storage duration. Delete an object earlier, or overwrite it, and you are charged "Timed Deleted Storage" for the remaining days. A backup job that keeps 30 days of nightly dumps therefore pays for each dump for 90 days, roughly three times the data it actually keeps.</p>
-      <p>Worked through for 1 TB of backups rotated after 30 days: about $7.99 for the active terabyte plus about $15.82 in deleted-storage charges, around $23.81 a month. On harbr.one a deleted backup stops counting immediately; there is no minimum duration and no deletion charge.</p>
+      <p>Worked through for 1 TB of backups rotated after 30 days: about $7.99 for the active terabyte plus about $15.82 in deleted-storage charges, around $23.81 a month. On harbr.one, 1 TB costs €5.97 a month plus VAT, and a deleted backup stops counting immediately; there is no minimum duration and no deletion charge.</p>
 
       <h2>The 1 TB floor</h2>
-      <p>Wasabi charges for at least 1 TB of active storage each month. If your compressed dumps add up to 100 GB, you still pay $7.99, and the 90-day rule adds about $1.37 on top, roughly $9.36 a month. harbr.one starts with 256 MB free and sells storage in 250 GB blocks.</p>
+      <p>Wasabi charges for at least 1 TB of active storage each month. If your compressed dumps add up to 100 GB, you still pay $7.99, and the 90-day rule adds about $1.37 on top, roughly $9.36 a month. On harbr.one those 100 GB fit the 500 GB plan, €2.99 a month plus VAT.</p>
 
       <h2>"Free" downloads, with a guideline</h2>
       <p>Wasabi does not charge for downloads as long as your monthly egress stays at or below your stored volume, and reserves the right to limit or suspend accounts that regularly exceed it. A full restore of everything you store sits right at that line. harbr.one does not charge for downloads.</p>

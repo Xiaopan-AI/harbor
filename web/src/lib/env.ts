@@ -14,6 +14,8 @@ const schema = z.object({
   // Search engines may index the site only when this is "true" (production). Anything else,
   // including unset, sends noindex everywhere, so staging copies stay out of search results.
   PUBLIC_INDEXING: z.enum(['true', 'false']).optional(),
+  // Google Tag Manager container, loaded on every page when set (production only).
+  GTM_ID: z.string().regex(/^GTM-[A-Z0-9]{4,12}$/).optional(),
 });
 
 let parsed: z.infer<typeof schema> | undefined;

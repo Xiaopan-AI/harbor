@@ -20,12 +20,16 @@ export const azureBlobStorage: Article = {
     { label: 'Immutability', harbor: 'Not available', them: 'Versioning and WORM retention policies' },
     { label: 'Redundancy (cheapest tier)', harbor: HARBOR.durability, them: 'LRS: three copies in one datacentre' },
   ],
+  costs: [{ gb: 100, them: '$2.08' }, { gb: 500, them: '$10.40' }, { gb: 1000, them: '$20.80' }, { gb: 2000, them: '$41.60' }],
+  costNote: 'Azure: Hot LRS in East US, before operations and downloads; restoring 1 TB adds about $78.',
   chooseHarbor: [
     'Your backup tool writes to S3: Coolify, Dokploy, most backup plugins, aws-cli scripts.',
     'You want an access key and secret per server, not account keys or SAS tokens.',
     'You want a fixed bill with free restores.',
+    'You store hundreds of gigabytes: 500 GB is €2.99 a month plus VAT, against $10.40 in Hot storage before downloads.',
   ],
   chooseThem: [
+    'You store well under 150 GB and rarely restore: per-GB storage then costs less than harbr.one\'s €2.99 starting plan.',
     'Your company runs on Microsoft 365 and Azure and needs Entra ID access control and Azure compliance.',
     'Your tools speak the Azure Blob API natively.',
     'You need immutable (WORM) retention or geo-redundant storage.',
@@ -42,7 +46,7 @@ export const azureBlobStorage: Article = {
 
       <h2>Cost when you restore</h2>
       <p>Hot LRS storage in East US is about $0.0208 per GB-month, so storing backups is cheap. Restoring them is not: after 100 GB a month free, downloads cost $0.087 per GB, about $78 for a 1 TB restore and roughly $100 for that month in total. Cool and Cold tiers lower storage costs but add retrieval fees, and the Cold tier bills each nightly dump for 90 days. A spending limit exists only on free and credit-based subscriptions, not pay-as-you-go.</p>
-      <p className="note">On harbr.one you pay for storage blocks only. Restores add nothing.</p>
+      <p className="note">On harbr.one you pay for storage only. Restores add nothing.</p>
 
       <h2>Where Azure is better</h2>
       <p>Azure has blob versioning, immutable WORM policies that cannot be shortened once locked, customer-managed keys, and zone or geo-redundant storage options. The cheapest LRS tier keeps three copies in a single datacentre; harbr.one keeps a single copy at its storage provider. For regulated workloads already inside Azure, Blob Storage is the natural choice.</p>

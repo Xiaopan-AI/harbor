@@ -37,6 +37,7 @@ A content security policy, rate limits on the dashboard, re-authentication befor
 - Use a storage account dedicated to Harbor: the provider token can reach the whole account, not only `HARBOR_ROOT`.
 - Treat the gateway's `/data` volume as sensitive: multipart uploads are spooled there unencrypted until they complete.
 - Treat logs as sensitive and set a retention period.
+- Google Tag Manager (`GTM_ID`) runs on every page, including the page that shows a new access key's secret, and anyone who can publish to that container can run code there. Limit who can publish to it, and keep it to tags you trust.
 - Run the containers unprivileged with dropped capabilities, and keep the base images' pinned digests current.
 
 ## Durability
