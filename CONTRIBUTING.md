@@ -7,7 +7,7 @@ Small, focused pull requests are welcome. Open an issue before a substantial des
 | Path | What |
 | --- | --- |
 | `gateway/` | S3 gateway: Node (no npm dependencies) around a pinned rclone. `src/edge.mjs` is the deny-only proxy, `src/keys.mjs` the key cache and quota ledger, `src/auth-proxy.mjs` rclone's auth proxy, `src/admin.mjs` the private admin listener. |
-| `web/` | Next.js dashboard and internal API, Drizzle ORM on Postgres, Logto sign-in. Migrations are in `web/drizzle/`. |
+| `web/` | Next.js dashboard and internal API, Drizzle ORM on Postgres, Logto sign-in, Stripe billing. Migrations are in `web/drizzle/`. Billing rules (prices, limits, refunds) are pure functions in `web/src/lib/plans.ts`; Stripe calls live in `web/src/lib/stripe.ts`. |
 | `web/src/content/resources/` | The public comparison pages at `/resources`, one TypeScript file per competitor. See below. |
 | `docs/` | Configuration, deployment and the Coolify staging guide. |
 
@@ -47,7 +47,7 @@ Each page under `/resources` is a file in `web/src/content/resources/` that expo
 
 ## Pages without analytics
 
-The access keys page shows secrets, so Google Tag Manager never runs there (`NO_ANALYTICS` in `web/src/app/analytics.tsx`). Such pages are entered and left with full page loads, so they never share a browser page with a running Tag Manager: use `AppLink` (from `web/src/app/analytics.tsx`) instead of `<Link>` for links to them and for any link that can appear on them, such as the navigation. `web/test/analytics.test.ts` checks this.
+The access keys page shows secrets and the admin panel moves money, so Google Tag Manager never runs there (`NO_ANALYTICS` in `web/src/app/analytics.tsx`). Such pages are entered and left with full page loads, so they never share a browser page with a running Tag Manager: use `AppLink` (from `web/src/app/analytics.tsx`) instead of `<Link>` for links to them and for any link that can appear on them, such as the navigation. `web/test/analytics.test.ts` checks this.
 
 ## Before opening a pull request
 

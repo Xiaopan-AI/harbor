@@ -125,6 +125,15 @@ Environment variables, all **runtime only**:
 | `HARBOR_GATEWAY_ADMIN_URL` | `http://harbor-gateway:8090` |
 | `HARBOR_GATEWAY_PUBLIC_KEY` | base64 of `gateway-pub.pem` from step 1 |
 
+For billing, add a Stripe **sandbox** (never the live account): run `scripts/stripe-setup.mts` with the sandbox key and `APP_URL=https://staging.harbr.one`, add a sandbox webhook endpoint for `https://staging.harbr.one/api/stripe/webhook` with the events listed in [configuration.md](configuration.md#billing-stripe), then set:
+
+| Variable | Value |
+| --- | --- |
+| `STRIPE_SECRET_KEY` | the sandbox secret key, from the owner |
+| `STRIPE_WEBHOOK_SECRET` | the sandbox endpoint's signing secret |
+| `STRIPE_PRICE_ID`, `STRIPE_PORTAL_CONFIGURATION` | printed by the setup script |
+| `SUPERADMIN_ACCOUNT` | the owner's email |
+
 Leave `GTM_ID` unset on staging, so test visits stay out of the analytics. Leave `PUBLIC_INDEXING` unset on staging: every page is then marked `noindex` and `robots.txt` disallows crawling.
 
 ## 5. Private networking
@@ -145,7 +154,7 @@ Add a scheduled task on the **web** application, every 5 minutes. It re-measures
 node -e "fetch('http://127.0.0.1:3000/api/internal/cron',{method:'POST',headers:{authorization:'Bearer '+process.env.HARBOR_INTERNAL_TOKEN}}).then(r=>r.text()).then(console.log)"
 ```
 
-Create an invite code from the web container's terminal:
+Create the first invite code from the web container's terminal (later ones can come from the admin panel):
 
 ```sh
 node scripts/invite.mts 1 "staging test"
@@ -180,6 +189,16 @@ Report each line as pass or fail, with the output for any failure.
 12. Redeploy the gateway while idle, then download `big.bin` again and compare: identical.
 13. Run one real database backup and one restore from Coolify (and from Dokploy if available) using the staging endpoint. This is the open compatibility question: the gateway returns an empty `ETag` for objects it did not upload since its last restart.
 
+Billing, with the Stripe sandbox and test card `4242 4242 4242 4242`:
+
+14. On Billing, **Get 500 GB**: Checkout shows €2.99 plus VAT for the billing country; after paying, the page shows 500 GB within a minute.
+15. **Add 250 GB**: the page quotes a prorated amount, then shows 750 GB; Stripe shows a paid proration invoice. Repeat to 1 TB; the button becomes **Request more storage**. Send a request: it shows "pending review".
+16. As the admin: the **Admin** link is above the email; the request is listed; approve it. Back on Billing, **Add 250 GB** works again. Signed in as anyone else, `/admin` is a 404.
+17. **Remove 250 GB**: the page says the storage is kept until the period ends, and the Stripe subscription's quantity drops.
+18. Create a discount code in the admin panel; it is accepted on a second test account's Checkout.
+19. **Withdraw from purchase**: the quoted refund roughly equals the unused share; after confirming, the account shows 256 MB and Stripe shows credit notes and refunds.
+20. In Stripe, resend a webhook event: nothing changes and the app answers 200.
+
 Clean up afterwards: delete the test bucket from the dashboard and confirm the tenant folder under `harbr-test` is empty.
 
 ## Known limits to keep in mind while testing
@@ -187,5 +206,5 @@ Clean up afterwards: delete the test bucket from the dashboard and confirm the t
 - **Multipart uploads and redeploys.** rclone keeps multipart state in memory. A gateway redeploy drains ordinary requests for up to 100 seconds, but an upload that is mid-multipart fails and the client must resend the file. Redeploy the gateway at quiet times.
 - **Refused on purpose.** Server-side copy (`aws s3 cp`/`mv` between two Harbor paths), browser form uploads, and uploads that do not declare their size. Quota accounting cannot see their size; the client gets 501 or 411.
 - **Two keys, one account.** Each access key has its own 15-second directory cache. A listing or delete through one key can miss an object another key uploaded moments ago.
-- **Not built yet.** Stripe billing, rate limits, a content security policy, transactional email, and account deletion. The Billing page says blocks are not on sale.
+- **Not built yet.** Rate limits, a content security policy, transactional email (quota and payment warnings), automatic deletion of lapsed accounts, and account deletion. Without the `STRIPE_*` variables the Billing page says paid storage is not on sale.
 - **Staging data is disposable.** It lives in `harbr-test` under a key pair generated for staging. Generate a fresh key pair and use a different `HARBOR_ROOT` for production.

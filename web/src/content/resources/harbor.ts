@@ -1,3 +1,5 @@
+import { formatEuros, MIN_PAID_BLOCKS, monthlyCents, SELF_SERVICE_MAX_BLOCKS } from '@/lib/plans';
+
 /**
  * Harbor's own facts, shared by every comparison so they stay consistent. Change them here.
  * Keep every statement true for the service as deployed today.
@@ -21,10 +23,7 @@ export const HARBOR = {
 export const harborPrice = () => HARBOR.price;
 
 /** Monthly price in euros before VAT for storing `gb` gigabytes: the 500 GB plan, then 250 GB steps. */
-export function harborMonthly(gb: number): string {
-  const blocks = Math.max(2, Math.ceil(gb / 250));
-  return `€${((299 + (blocks - 2) * 149) / 100).toFixed(2)}`;
-}
+export const harborMonthly = (gb: number) => formatEuros(monthlyCents(Math.max(MIN_PAID_BLOCKS, Math.ceil(gb / 250))));
 
 /** Up to this many gigabytes an account grows on its own; beyond it after a quick review. */
-export const SELF_SERVICE_GB = 1000;
+export const SELF_SERVICE_GB = SELF_SERVICE_MAX_BLOCKS * 250;
