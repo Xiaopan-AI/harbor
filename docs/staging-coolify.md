@@ -193,7 +193,7 @@ Billing, with the Stripe sandbox and test card `4242 4242 4242 4242`:
 
 14. On Billing, **Get 500 GB**: Checkout shows €2.99 plus VAT for the billing country; after paying, the page shows 500 GB within a minute.
 15. **Add 250 GB**: the page quotes a prorated amount, then shows 750 GB; Stripe shows a paid proration invoice. Repeat to 1 TB; the button becomes **Request more storage**. Send a request: it shows "pending review".
-16. As the admin: the **Admin** link is above the email; the request is listed; approve it. Back on Billing, **Add 250 GB** works again. Signed in as anyone else, `/admin` is a 404.
+16. As the admin: the **Admin** link is below the email; **Usage** at the top of the panel counts the test accounts and their storage; the request is listed; approve it. Back on Billing, **Add 250 GB** works again. Signed in as anyone else, `/admin` is a 404.
 17. **Remove 250 GB**: the page says the storage is kept until the period ends, and the Stripe subscription's quantity drops.
 18. Create a discount code in the admin panel; it is accepted on a second test account's Checkout.
 19. **Withdraw from purchase**: the quoted refund roughly equals the unused share; after confirming, the account shows 1 GB and Stripe shows credit notes and refunds.

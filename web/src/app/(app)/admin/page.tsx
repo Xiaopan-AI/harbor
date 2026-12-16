@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { desc, eq, isNotNull } from 'drizzle-orm';
+import { count, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type Stripe from 'stripe';
 import { db, schema } from '@/db';
 import { decideRequestAction, deactivateCodeAction } from '../../admin-actions';
@@ -7,6 +7,7 @@ import { CouponMaker, InviteMaker, RefundForm } from '../../admin-forms';
 import { formatEuros } from '@/lib/plans';
 import { formatBytes, quotaBytes } from '@/lib/quota';
 import { requireAdmin } from '@/lib/session';
+import { percent, usageStats } from '@/lib/stats';
 import { stripe } from '@/lib/stripe';
 
 export const metadata: Metadata = { title: 'Admin', robots: { index: false, follow: false } };
@@ -25,12 +26,18 @@ function describe(code: Stripe.PromotionCode) {
 export default async function Admin() {
   await requireAdmin();
   const u = schema.users, r = schema.capacityRequests;
-  const [requests, customers, invites] = await Promise.all([
+  const paying = sql<boolean>`${u.blocks} > 0`;
+  const [requests, customers, invites, groups, [{ waiting }]] = await Promise.all([
     db().select({ id: r.id, blocks: r.blocks, note: r.note, createdAt: r.createdAt, email: u.email, current: u.subscribedBlocks })
       .from(r).innerJoin(u, eq(u.id, r.userId)).where(eq(r.status, 'pending')).orderBy(r.createdAt),
     db().select().from(u).where(isNotNull(u.stripeCustomerId)).orderBy(desc(u.createdAt)).limit(200),
     db().select().from(schema.invites).orderBy(desc(schema.invites.createdAt)).limit(20),
+    db().select({ paying, accounts: count(), usedBytes: sql<number>`coalesce(sum(${u.usedBytes}), 0)::float8`, blocks: sql<number>`coalesce(sum(${u.blocks}), 0)::int` })
+      .from(u).where(isNotNull(u.tenant)).groupBy(paying),
+    db().select({ waiting: count() }).from(u).where(isNull(u.tenant)),
   ]);
+  const usage = usageStats(groups);
+  const all = usage[2];
   const client = stripe();
   let codes: Stripe.PromotionCode[] = [], stripeError = false;
   if (client) {
@@ -39,6 +46,27 @@ export default async function Admin() {
   return (
     <div className="stack lg">
       <h1>Admin</h1>
+
+      <section className="panel stack" aria-label="Usage">
+        <h2>Usage</h2>
+        <div className="facts">
+          <div><span className="small muted">Stored</span><span className="big">{formatBytes(all.usedBytes)}</span></div>
+          <div><span className="small muted">Allotted</span><span className="big">{formatBytes(all.allottedBytes)}</span></div>
+          <div><span className="small muted">Accounts</span><span className="big">{all.accounts}</span></div>
+        </div>
+        <div className="meter" role="img" aria-label={`${percent(all.usedShare)} of allotted space in use`}><div style={{ width: `${Math.min(100, all.usedShare * 100)}%` }} /></div>
+        <div className="table-wrap"><table style={{ minWidth: 640 }}>
+          <thead><tr><th scope="col">Accounts</th><th scope="col" className="num">Number</th><th scope="col" className="num">Stored</th><th scope="col" className="num">Allotted</th><th scope="col" className="num">In use</th><th scope="col" className="num">Stored each</th><th scope="col" className="num">Allotted each</th></tr></thead>
+          <tbody>{usage.map((r) => (
+            <tr key={r.label}>
+              <th scope="row" style={{ fontWeight: 500 }}>{r.label}</th>
+              <td className="num">{r.accounts}</td><td className="num">{formatBytes(r.usedBytes)}</td><td className="num">{formatBytes(r.allottedBytes)}</td>
+              <td className="num">{percent(r.usedShare)}</td><td className="num">{formatBytes(r.avgUsedBytes)}</td><td className="num">{formatBytes(r.avgAllottedBytes)}</td>
+            </tr>))}
+          </tbody>
+        </table></div>
+        <p className="small muted">Counts accounts with a redeemed invite; {waiting} more signed in without one. Stored sizes are the latest measurement for each account. Averages are per account in each row.</p>
+      </section>
 
       <section className="panel stack" aria-label="Pending reviews">
         <h2>Pending reviews</h2>
