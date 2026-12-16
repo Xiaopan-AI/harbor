@@ -65,9 +65,10 @@ The web app checks its settings when it first serves a request; if any are missi
 | `STRIPE_WEBHOOK_SECRET` | Required with a Stripe key. The signing secret (`whsec_…`) of the webhook endpoint `<APP_URL>/api/stripe/webhook`. |
 | `STRIPE_PRICE_ID` | Required with a Stripe key. The storage price, printed by `scripts/stripe-setup.mts`. |
 | `STRIPE_PORTAL_CONFIGURATION` | Optional. The customer-portal settings printed by `scripts/stripe-setup.mts`; without it Stripe's default portal settings apply. |
-| `SUPERADMIN_ACCOUNT` | Optional. Email address of the administrator. When that account is signed in and Logto reports the address as verified, an **Admin** link appears above the email in the navigation. Unset: no admin panel. |
+| `SUPERADMIN_ACCOUNT` | Optional. Email address of the administrator. When that account is signed in and Logto reports the address as verified, an **Admin** link appears below the email in the navigation. Unset: no admin panel. |
 | `PUBLIC_INDEXING` | Optional. `true` lets search engines index the public pages and serves a sitemap. Unset or `false` (the default) marks every page `noindex` and disallows everything in `robots.txt`. Set it in production only. |
 | `GTM_ID` | Optional. A Google Tag Manager container ID (`GTM-…`), loaded on every page except Access keys (`/keys`) and the admin panel (`/admin`), which are always opened and left with a full page load, so they never share a browser page with a running Tag Manager. Set it in production only, so staging and local visits stay out of the analytics. |
+| `SOURCE_COMMIT` | Optional, read at runtime. The deployed git commit, shown next to the version under the logo (`v0.2.0 · 381a492`) so you can tell which build is running. Coolify sets it in every container by default; elsewhere, pass it yourself or leave it unset to show only the version. |
 
 Who may sign up is decided in Logto (harbr.one accepts Google accounts only). Signing in creates a login but no storage: an account gets storage only after redeeming an invite code.
 
@@ -111,7 +112,7 @@ The webhook handler verifies the signature, handles each event once, and re-read
 
 ## Admin panel
 
-Set `SUPERADMIN_ACCOUNT` to the administrator's email. Signed in with that verified address, the navigation shows **Admin** above the email; `/admin` is a plain 404 for everyone else, and every admin action checks again on the server. The panel shows:
+Set `SUPERADMIN_ACCOUNT` to the administrator's email. Signed in with that verified address, the navigation shows **Admin** below the email; `/admin` is a plain 404 for everyone else, and every admin action checks again on the server. The panel shows:
 
 - **Pending reviews:** requests to grow past 1 TB. Approving raises that account's limit; the customer then adds the storage as usual.
 - **Customers:** subscription state per account, and a refund that cancels the subscription at once and refunds either the unused time or the whole current period, through Stripe credit notes.
