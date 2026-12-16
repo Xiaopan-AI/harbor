@@ -143,11 +143,14 @@ dialog::backdrop { background: rgb(16 22 28 / 0.45); }
   .prose { font-size: 16px; }
   .faq { grid-template-columns: minmax(0, 1fr); }
   .site-header .brand { font-size: 24px; } .site-header .brand svg { width: 29px; height: 29px; }
-  .nav { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 14px 20px; border-right: 0; border-bottom: 1px solid var(--line); }
+  /* Stack the bar above the page. A wrapping row would stretch the bar on short pages. */
+  .shell { flex-direction: column; flex-wrap: nowrap; }
+  .main { flex: 1 0 auto; }
+  .nav { flex: none; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 14px 20px; border-right: 0; border-bottom: 1px solid var(--line); }
   .nav-links { flex-direction: row; order: 3; flex: 1 1 100%; }
-  .nav-links .nav-link { flex: 1; text-align: center; padding: 10px 6px; }
+  .nav-links .nav-link { flex: 1; text-align: center; padding: 10px 6px; white-space: nowrap; }
   .nav-foot { margin: 0 0 0 auto; flex-direction: row; align-items: center; gap: 4px; }
-  .nav-foot .nav-link { width: auto; padding: 8px 10px; }
+  .nav-foot .nav-link { width: auto; padding: 8px 10px; white-space: nowrap; }
   .nav-email { display: none; }
   .main { padding: 28px 20px 36px; }
   .big { font-size: 40px; }
