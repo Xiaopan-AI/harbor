@@ -92,7 +92,7 @@ Storage is sold in 250 GB blocks on one monthly euro price: the first purchase i
 | Remove 250 GB | Takes effect from the next bill; the removed storage stays usable until the end of the paid period. 500 GB is the smallest paid plan. |
 | Cancel | In Stripe's customer portal, at the end of the period. The portal also handles cards, invoices and billing details. |
 | Withdraw | Within 14 days of starting a subscription the customer can end it at once; the unused time is refunded pro rata through credit notes. |
-| Failed payment | While Stripe retries (`past_due`) storage stays. After the last retry (`unpaid`) or cancellation, the account falls back to the free 256 MB: uploads stop if it holds more, downloads and deletes keep working. Nothing is deleted automatically. |
+| Failed payment | While Stripe retries (`past_due`) storage stays. After the last retry (`unpaid`) or cancellation, the account falls back to the free 1 GB: uploads stop if it holds more, downloads and deletes keep working. Nothing is deleted automatically. |
 
 Setting up a Stripe account (a sandbox first, then live):
 

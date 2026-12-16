@@ -11,7 +11,7 @@ export const idriveE2: Article = {
   checked: '2026-12-16',
   rows: [
     { label: 'Price', harbor: harborPrice(), them: '$6 per TB a month; yearly plans cheaper' },
-    { label: 'Minimum charge', harbor: 'None; 256 MB free', them: '1 TB a month ($6), whatever you store' },
+    { label: 'Minimum charge', harbor: 'None; 1 GB free', them: '1 TB a month ($6), whatever you store' },
     { label: 'Free to start', harbor: HARBOR.free, them: '10 GB free trial' },
     { label: 'Restoring your backups', harbor: 'Free', them: 'Free up to 3× what you store each month, then $0.01 per GB' },
     { label: 'Encryption', harbor: 'Always on, nothing to set up', them: 'A checkbox when you create each bucket' },

@@ -166,7 +166,7 @@ Report each line as pass or fail, with the output for any failure.
 
 1. `https://staging.harbr.one/api/health` returns `{"ok":true}`.
 2. `curl -i https://s3-staging.harbr.one/` returns 403 with an `AccessDenied` XML body.
-3. Sign in at `https://staging.harbr.one`, redeem the invite, and reach the Storage page showing 256 MB.
+3. Sign in at `https://staging.harbr.one`, redeem the invite, and reach the Storage page showing 1 GB.
 4. Create an access key. The secret is shown once; after "I have saved the secret" it cannot be found again anywhere in the dashboard.
 5. Create a bucket named `staging-test` from the dashboard.
 6. With the AWS CLI and that key (`AWS_DEFAULT_REGION=us-east-1`):
@@ -196,7 +196,7 @@ Billing, with the Stripe sandbox and test card `4242 4242 4242 4242`:
 16. As the admin: the **Admin** link is above the email; the request is listed; approve it. Back on Billing, **Add 250 GB** works again. Signed in as anyone else, `/admin` is a 404.
 17. **Remove 250 GB**: the page says the storage is kept until the period ends, and the Stripe subscription's quantity drops.
 18. Create a discount code in the admin panel; it is accepted on a second test account's Checkout.
-19. **Withdraw from purchase**: the quoted refund roughly equals the unused share; after confirming, the account shows 256 MB and Stripe shows credit notes and refunds.
+19. **Withdraw from purchase**: the quoted refund roughly equals the unused share; after confirming, the account shows 1 GB and Stripe shows credit notes and refunds.
 20. In Stripe, resend a webhook event: nothing changes and the app answers 200.
 
 Clean up afterwards: delete the test bucket from the dashboard and confirm the tenant folder under `harbr-test` is empty.

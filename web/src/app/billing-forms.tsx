@@ -92,7 +92,7 @@ export function Withdraw({ deadline }: { deadline: string }) {
     <div className="stack">
       {asking ? (
         <form action={action} className="panel strong stack">
-          <p>Your subscription ends now and you return to the free 256 MB. You get back <strong>{formatEuros(state.refundCents ?? 0)}</strong> for the time you have not used. If you store more than 256 MB, uploads stop; you can still download and delete.</p>
+          <p>Your subscription ends now and you return to the free 1 GB. You get back <strong>{formatEuros(state.refundCents ?? 0)}</strong> for the time you have not used. If you store more than 1 GB, uploads stop; you can still download and delete.</p>
           <input type="hidden" name="step" value="confirm" />
           <div className="row">
             <button className="btn dark" type="submit" disabled={pending}>{pending ? 'Withdrawing…' : 'Withdraw and refund'}</button>

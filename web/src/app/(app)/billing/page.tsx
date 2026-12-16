@@ -31,7 +31,7 @@ export default async function Billing({ searchParams }: { searchParams: Promise<
         </div>
         {live && (
           <p className="muted">
-            {user.cancelAt ? `Your plan ends on ${day(user.cancelAt)}, then you return to the free 256 MB.` : `Renews on ${day(user.periodEnd)}.`}
+            {user.cancelAt ? `Your plan ends on ${day(user.cancelAt)}, then you return to the free 1 GB.` : `Renews on ${day(user.periodEnd)}.`}
             {user.heldUntil && user.heldBlocks > user.subscribedBlocks && ` You keep ${formatBytes(quotaBytes(user.heldBlocks))} until ${day(user.heldUntil)}; your next bill covers ${formatBytes(quotaBytes(user.subscribedBlocks))}.`}
           </p>
         )}

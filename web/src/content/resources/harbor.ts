@@ -7,7 +7,7 @@ import { formatEuros, MIN_PAID_BLOCKS, monthlyCents, SELF_SERVICE_MAX_BLOCKS } f
 export const HARBOR = {
   /** Monthly prices, excluding VAT (added at checkout for the customer's country). */
   price: '€2.99 a month for 500 GB, then €1.49 per extra 250 GB (plus VAT)',
-  free: '256 MB free, no card',
+  free: '1 GB free, no card',
   paid: '500 GB to start, then 250 GB at a time',
   billing: 'Storage only; no per-request or download fees',
   minimums: 'None: no minimum storage duration and no deletion fees',

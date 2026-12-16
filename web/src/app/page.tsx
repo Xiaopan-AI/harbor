@@ -18,8 +18,8 @@ export const metadata: Metadata = {
 
 const FAQ = [
   { q: 'Which apps can back up to harbr.one?', a: 'Coolify and Dokploy, and most other apps with S3 backups built in, such as Cloudron, Dokku, TrueNAS, Synology Hyper Backup and UpdraftPlus for WordPress. So does restic, for a cheap off-site copy. Paste in the address, the region us-east-1 and a key, and you are done.' },
-  { q: 'How much space do I need?', a: 'Less than you think: compressed database backups are small, and most people never outgrow the 500 GB plan. Start with 256 MB free and upgrade when you need to.' },
-  { q: 'How does pricing work?', a: 'Every account starts with 256 MB free, no card needed. 500 GB is €2.99 a month, and each extra 250 GB adds €1.49, with more than 1 TB after a quick review. Prices exclude VAT. Restores and requests are free, and when your space is full, uploads stop: your bill never grows on its own.' },
+  { q: 'How much space do I need?', a: 'Less than you think: compressed database backups are small, and most people never outgrow the 500 GB plan. Start with 1 GB free and upgrade when you need to.' },
+  { q: 'How does pricing work?', a: 'Every account starts with 1 GB free, no card needed. 500 GB is €2.99 a month, and each extra 250 GB adds €1.49, with more than 1 TB after a quick review. Prices exclude VAT. Restores and requests are free, and when your space is full, uploads stop: your bill never grows on its own.' },
   { q: 'Is my data safe?', a: 'Your files and their names are encrypted with keys unique to your account before they are stored, so they are unreadable at our storage provider. For backups that only you can ever read, use an app that also encrypts before uploading, such as restic.' },
   { q: 'Where is my data stored?', a: 'In the United States.' },
   { q: 'What is harbr.one not for?', a: 'It is made for backups only: it does not host websites or public files. It keeps one copy and cannot lock backups against deletion, so keep a second copy of anything irreplaceable.' },
@@ -39,7 +39,7 @@ export default async function Landing() {
             </p>
             <form action={signInAction} className="row">
               <button className="btn primary" type="submit">Redeem an invite</button>
-              <span className="muted small">256 MB free. Invite only for now.</span>
+              <span className="muted small">1 GB free. Invite only for now.</span>
             </form>
           </div>
           <div className="terminal mono" role="img" aria-label="Example S3 client settings">{`# your backup settings
