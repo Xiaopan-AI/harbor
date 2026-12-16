@@ -31,6 +31,23 @@ export function entitledBlocks(e: Entitlement, now = new Date()): number {
   return Math.max(e.quantity, held);
 }
 
+/**
+ * The hold a sync keeps: the stored one, if it belongs to this subscription and has not run out, or the
+ * largest removal recorded for this subscription's current period, whichever keeps more. A removal is
+ * recorded and committed before Stripe is changed, so its hold survives a crash that rolls back the
+ * stored one after Stripe applied the lower quantity.
+ */
+export function syncedHold(
+  stored: { blocks: number; until: Date | null; sameSubscription: boolean },
+  recorded: { keepBlocks: number | null; periodEnd: Date | null },
+  now = new Date(),
+): { heldBlocks: number; heldUntil: Date | null } {
+  const kept = stored.sameSubscription && stored.until && stored.until > now ? stored.blocks : 0;
+  const fromRecord = recorded.periodEnd && recorded.periodEnd > now ? recorded.keepBlocks ?? 0 : 0;
+  if (fromRecord > kept) return { heldBlocks: fromRecord, heldUntil: recorded.periodEnd };
+  return kept > 0 ? { heldBlocks: kept, heldUntil: stored.until } : { heldBlocks: 0, heldUntil: null };
+}
+
 export const maxBlocksFor = (override: number | null) => Math.max(override ?? 0, SELF_SERVICE_MAX_BLOCKS);
 
 export const withinWithdrawal = (startedAt: Date | null, now = new Date()) =>

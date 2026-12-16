@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { entitledBlocks, maxBlocksFor, monthlyCents, planTotal, refundPlan, withinWithdrawal, type PaidInvoice } from '../src/lib/plans.ts';
+import { entitledBlocks, maxBlocksFor, syncedHold, monthlyCents, planTotal, refundPlan, withinWithdrawal, type PaidInvoice } from '../src/lib/plans.ts';
 
 const day = 86_400;
 const at = (s: number) => new Date(s * 1000);
@@ -70,3 +70,22 @@ test('period refund returns everything paid for the current period', () => {
   const invoice: PaidInvoice = { id: 'in_1', amountPaid: 375, credited: 0, lines: [{ amount: 299, start, end: start + 30 * day }] };
   assert.deepEqual(refundPlan([invoice], 'period', at(start + 29 * day)), [{ invoiceId: 'in_1', cents: 375 }]);
 });
+
+test('syncedHold: a recorded removal restores a hold that was rolled back', () => {
+  const now = new Date('2026-12-16T00:00:00Z'), end = new Date('2027-01-01T00:00:00Z'), past = new Date('2026-12-01T00:00:00Z');
+  const none = { blocks: 0, until: null, sameSubscription: true };
+  // Crash after Stripe applied 4 -> 3: the stored hold rolled back, the record survived.
+  assert.deepEqual(syncedHold(none, { keepBlocks: 4, periodEnd: end }, now), { heldBlocks: 4, heldUntil: end });
+  // The stored hold is kept when it is larger, and when there is no record.
+  assert.deepEqual(syncedHold({ blocks: 5, until: end, sameSubscription: true }, { keepBlocks: 4, periodEnd: end }, now), { heldBlocks: 5, heldUntil: end });
+  assert.deepEqual(syncedHold({ blocks: 5, until: end, sameSubscription: true }, { keepBlocks: null, periodEnd: end }, now), { heldBlocks: 5, heldUntil: end });
+  // A stored hold from another subscription or a past period is dropped.
+  assert.deepEqual(syncedHold({ blocks: 5, until: end, sameSubscription: false }, { keepBlocks: null, periodEnd: end }, now), { heldBlocks: 0, heldUntil: null });
+  assert.deepEqual(syncedHold({ blocks: 5, until: past, sameSubscription: true }, { keepBlocks: null, periodEnd: end }, now), { heldBlocks: 0, heldUntil: null });
+  // No current period (no subscription): nothing is held.
+  assert.deepEqual(syncedHold(none, { keepBlocks: 4, periodEnd: null }, now), { heldBlocks: 0, heldUntil: null });
+  // A record whose removal never reached Stripe holds what is still paid for, so storage is unchanged.
+  const held = syncedHold(none, { keepBlocks: 4, periodEnd: end }, now);
+  assert.equal(entitledBlocks({ status: 'active', quantity: 4, ...held }, now), 4);
+});
+

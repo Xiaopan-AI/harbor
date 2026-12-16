@@ -1,11 +1,11 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
 import Stripe from 'stripe';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNull, max, sql } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { env } from './env';
 import { invalidate } from './gateway';
-import { entitledBlocks, LIVE_STATUSES, maxBlocksFor, MIN_PAID_BLOCKS, refundPlan, type PaidInvoice, type RefundLine, type RefundMode } from './plans';
+import { entitledBlocks, LIVE_STATUSES, maxBlocksFor, MIN_PAID_BLOCKS, refundPlan, syncedHold, type PaidInvoice, type RefundLine, type RefundMode } from './plans';
 import type { User } from './session';
 
 let client: Stripe | undefined;
@@ -96,9 +96,16 @@ async function syncLocked(tx: Tx, customerId: string): Promise<string | null> {
     periodEnd: fromUnix(item?.current_period_end),
     cancelAt: fromUnix(sub?.cancel_at),
   };
-  // Held blocks belong to the subscription and period they were paid in.
-  const heldValid = user.heldUntil && sub && user.stripeSubscriptionId === sub.id && user.heldUntil > new Date();
-  const held = heldValid ? { heldBlocks: user.heldBlocks, heldUntil: user.heldUntil } : { heldBlocks: 0, heldUntil: null };
+  // Held blocks belong to the subscription and period they were paid in. Removals recorded for this
+  // period count too, in case the hold written with one was rolled back after Stripe applied it.
+  const [recorded] = sub && state.periodEnd
+    ? await tx.select({ keepBlocks: max(schema.blockRemovals.keepBlocks) }).from(schema.blockRemovals).where(and(
+      eq(schema.blockRemovals.userId, user.id), eq(schema.blockRemovals.subscriptionId, sub.id), eq(schema.blockRemovals.until, state.periodEnd)))
+    : [];
+  const held = syncedHold(
+    { blocks: user.heldBlocks, until: user.heldUntil, sameSubscription: !!sub && user.stripeSubscriptionId === sub.id },
+    { keepBlocks: recorded?.keepBlocks ?? null, periodEnd: state.periodEnd },
+  );
   const blocks = entitledBlocks({ status: state.subscriptionStatus, quantity: state.subscribedBlocks, ...held });
   await tx.update(schema.users).set({ ...state, ...held, blocks }).where(eq(schema.users.id, user.id));
   if (blocks === user.blocks) return null;
