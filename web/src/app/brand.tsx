@@ -7,6 +7,7 @@ export function Brand({ href = '/' }: { href?: string }) {
         <path d="M3 4v14h16V4" /><path d="M8 11h6" />
       </svg>
       harbr.one
+      <span className="beta">Beta</span>
     </AppLink>
   );
 }

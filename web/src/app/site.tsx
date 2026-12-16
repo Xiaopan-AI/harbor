@@ -17,10 +17,7 @@ export function SiteHeader() {
 export function SiteFooter() {
   return (
     <footer className="site-footer">
-      <div className="stack" style={{ gap: 8 }}>
-        <Brand />
-        <p className="small muted">Simple, low-cost backup storage, encrypted at rest. Open source under the MIT License.</p>
-      </div>
+      <p className="small muted">Simple, low-cost backup storage, encrypted at rest. Open source under the MIT License.</p>
       <nav className="footer-links" aria-label="Footer">
         <Link href="/resources">Resources</Link>
         <a href="https://github.com/Xiaopan-AI/harbor">Source code</a>
