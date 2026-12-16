@@ -27,7 +27,7 @@ export const idriveE2: Article = {
     'You would rather not hand over a phone number to get started.',
   ],
   chooseThem: [
-    'You store a terabyte or more and $6 per TB decides it.',
+    'You store several terabytes and can commit to a yearly plan, which costs less per terabyte.',
     'You need Object Lock, or upload-only keys so a server can add backups but never delete them.',
     'You want a choice of 15 regions.',
   ],
@@ -42,10 +42,10 @@ export const idriveE2: Article = {
       <p>On IDrive e2, encryption is an option you tick when you create each bucket. Miss it, and that bucket's backups are stored unencrypted. On harbr.one there is nothing to tick: everything is encrypted, file names included.</p>
 
       <h2>Where IDrive e2 is better</h2>
-      <p>From a terabyte up it is cheaper. Its keys are more flexible, including upload-only keys that let a server add backups but never delete them, a good idea for backups. It can lock backups against deletion and offers 15 regions. harbr.one keeps one copy and has no lock.</p>
+      <p>From a terabyte up the two cost about the same, and IDrive's yearly plans cost less. Its keys are more flexible, including upload-only keys that let a server add backups but never delete them, a good idea for backups. It can lock backups against deletion and offers 15 regions. harbr.one keeps one copy and has no lock.</p>
 
       <h2>The short version</h2>
-      <p>A terabyte or more, or need upload-only keys? IDrive e2. Smaller backups, encryption you cannot forget, and a free start without a phone number? harbr.one.</p>
+      <p>Several terabytes on a yearly plan, or need upload-only keys? IDrive e2. Smaller backups, encryption you cannot forget, and a free start without a phone number? harbr.one.</p>
     </>
   ),
   sources: [
