@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { AppLink } from '../../analytics';
 import { DeleteBucket, NewBucket } from '../../forms';
 import { env } from '@/lib/env';
 import { formatBytes, quotaBytes } from '@/lib/quota';
@@ -37,7 +38,7 @@ export default async function Dashboard() {
           <div><span className="small muted">Region</span><span className="mono">us-east-1</span></div>
           <div><span className="small muted">Addressing</span><span className="mono">path-style</span></div>
         </div>
-        <p className="small muted">Sign requests with one of your <Link href="/keys">access keys</Link>.</p>
+        <p className="small muted">Sign requests with one of your <AppLink href="/keys">access keys</AppLink>.</p>
       </section>
 
       <section className="stack" aria-label="Buckets">
