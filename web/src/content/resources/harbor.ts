@@ -14,7 +14,7 @@ export const HARBOR = {
   keyScope: 'Every key reaches the whole account (no per-bucket keys)',
   s3: 'S3 API for backups: buckets, put/get/list/delete, multipart, presigned URLs (7 days max)',
   noFeatures: 'No versioning, Object Lock, lifecycle rules, bucket policies or public buckets',
-  durability: 'Single copy at the storage provider; no multi-region replication',
+  durability: 'One copy, at our storage provider',
   access: 'Invite only for now',
 } as const;
 

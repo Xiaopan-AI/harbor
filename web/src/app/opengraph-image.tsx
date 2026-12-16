@@ -15,7 +15,7 @@ export default function Image() {
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
           <div style={{ fontSize: 76, fontWeight: 600, letterSpacing: -2, lineHeight: 1.05 }}>A quiet place for your backups.</div>
-          <div style={{ fontSize: 34, color: '#4A5359' }}>S3-compatible storage for Coolify, Dokploy, restic and rclone. Encrypted at rest.</div>
+          <div style={{ fontSize: 34, color: '#4A5359' }}>Simple backup storage for Coolify, Dokploy and more. Set it up once and forget it.</div>
         </div>
         <div style={{ display: 'flex', height: 14, width: 240, background: '#F5B301', borderRadius: 7 }} />
       </div>

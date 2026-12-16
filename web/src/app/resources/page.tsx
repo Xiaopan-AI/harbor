@@ -24,7 +24,7 @@ export default function Resources() {
         <div className="stack" style={{ gap: 12 }}>
           <p className="eyebrow">Resources</p>
           <h1>{TITLE}</h1>
-          <p className="lede">Choosing where your backups live? These pages compare harbr.one with the storage services developers most often use for database dumps and server backups: prices, limits, encryption and the catches, with sources.</p>
+          <p className="lede">Choosing where your backups live? These pages compare harbr.one with the storage services people most often use for backups: what they cost, the catches, and when each one is the better choice, with sources.</p>
         </div>
         <ul className="cards" aria-label="Comparisons">
           {articles.map((a) => (

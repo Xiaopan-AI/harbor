@@ -7,7 +7,7 @@ import { currentUser } from '@/lib/session';
 import { env } from '@/lib/env';
 import { absolute, SITE_DESCRIPTION, SITE_NAME } from '@/lib/site';
 
-const TITLE = 'S3-compatible backup storage for Coolify, Dokploy and restic';
+const TITLE = 'Simple S3 backup storage for Coolify and Dokploy';
 
 export const metadata: Metadata = {
   title: { absolute: `${SITE_NAME} · ${TITLE}` },
@@ -17,11 +17,12 @@ export const metadata: Metadata = {
 };
 
 const FAQ = [
-  { q: 'Which backup tools work with harbr.one?', a: 'Anything that writes to S3-compatible storage: Coolify and Dokploy database backups, restic, rclone, Kopia, pg_dump scripts with the AWS CLI, and most backup plugins. Use path-style addressing and the region us-east-1.' },
-  { q: 'Is my data encrypted?', a: 'Yes. File contents and names are encrypted with keys unique to your account before they reach the storage provider. This is encryption at rest, not end-to-end: for zero-knowledge backups, also encrypt before uploading, as restic and Kopia do by default.' },
-  { q: 'How does pricing work?', a: 'Every account starts with 256 MB free, no card needed. Paid storage starts at 500 GB for €2.99 a month, and each further 250 GB adds €1.49 a month, with more than 1 TB after a quick review. Prices exclude VAT. You pay for storage only, with no per-request or download fees.' },
-  { q: 'Can I give each server its own key?', a: 'Yes. Create a key per server, make it read only or set an expiry, and revoke it in one click. Revoking takes effect on the very next request.' },
-  { q: 'What is not supported?', a: 'harbr.one covers what backups need, not all of Amazon S3: there is no versioning, Object Lock, lifecycle rules, bucket policies or public buckets. Files are shared only through signed links that expire within 7 days.' },
+  { q: 'Which apps can back up to harbr.one?', a: 'Coolify and Dokploy, and most other apps with S3 backups built in, such as Cloudron, Dokku, TrueNAS, Synology Hyper Backup and UpdraftPlus for WordPress. So does restic, for a cheap off-site copy. Paste in the address, the region us-east-1 and a key, and you are done.' },
+  { q: 'How much space do I need?', a: 'Less than you think: compressed database backups are small, and most people never outgrow the 500 GB plan. Start with 256 MB free and upgrade when you need to.' },
+  { q: 'How does pricing work?', a: 'Every account starts with 256 MB free, no card needed. 500 GB is €2.99 a month, and each extra 250 GB adds €1.49, with more than 1 TB after a quick review. Prices exclude VAT. Restores and requests are free, and when your space is full, uploads stop: your bill never grows on its own.' },
+  { q: 'Is my data safe?', a: 'Your files and their names are encrypted with keys unique to your account before they are stored, so they are unreadable at our storage provider. For backups that only you can ever read, use an app that also encrypts before uploading, such as restic.' },
+  { q: 'Where is my data stored?', a: 'In the United States.' },
+  { q: 'What is harbr.one not for?', a: 'It is made for backups only: it does not host websites or public files. It keeps one copy and cannot lock backups against deletion, so keep a second copy of anything irreplaceable.' },
 ];
 
 export default async function Landing() {
@@ -34,30 +35,30 @@ export default async function Landing() {
           <div className="stack" style={{ gap: 24 }}>
             <h1>A quiet place for your backups.</h1>
             <p className="muted" style={{ fontSize: 18 }}>
-              S3-compatible storage for database dumps and server backups. Point Coolify, Dokploy, restic or rclone at one endpoint and forget about it.
+              Simple, low-cost backup storage. Point Coolify, Dokploy or your other apps at it once, and stop worrying about backups.
             </p>
             <form action={signInAction} className="row">
               <button className="btn primary" type="submit">Redeem an invite</button>
               <span className="muted small">256 MB free. Invite only for now.</span>
             </form>
           </div>
-          <div className="terminal mono" role="img" aria-label="Example S3 client settings">{`# any S3 client
+          <div className="terminal mono" role="img" aria-label="Example S3 client settings">{`# your backup settings
 endpoint   ${env().S3_ENDPOINT}
 region     us-east-1
 bucket     my-bucket
 secret     shown once, then gone`}</div>
         </section>
         <section className="features" aria-label="What you get">
-          <div className="stack" style={{ gap: 8 }}><h2>Encrypted at rest</h2><p className="muted">File contents and names are encrypted with keys unique to your account before they reach the storage provider.</p></div>
-          <div className="stack" style={{ gap: 8 }}><h2>Keys you control</h2><p className="muted">Create a key per server, make it read only or give it an expiry, and revoke it in one click.</p></div>
-          <div className="stack" style={{ gap: 8 }}><h2>Private by default</h2><p className="muted">Nothing is public. Share a file with a signed link that expires within 7 days.</p></div>
+          <div className="stack" style={{ gap: 8 }}><h2>Set up and forget</h2><p className="muted">Paste an address and a key into your backup settings. That is all.</p></div>
+          <div className="stack" style={{ gap: 8 }}><h2>Encrypted at rest</h2><p className="muted">Your files and their names are encrypted with keys only your account uses.</p></div>
+          <div className="stack" style={{ gap: 8 }}><h2>Low-cost peace of mind</h2><p className="muted">500 GB for €2.99 a month plus VAT. Restores are always free.</p></div>
         </section>
         <section className="faq" aria-labelledby="faq">
           <h2 id="faq">Questions</h2>
           <dl>
             {FAQ.map((f) => <div key={f.q}><dt>{f.q}</dt><dd className="muted">{f.a}</dd></div>)}
           </dl>
-          <p className="muted">Comparing options? See how harbr.one stacks up against <Link href="/resources">Amazon S3, Backblaze B2, Wasabi, Cloudflare R2 and others</Link>.</p>
+          <p className="muted">Comparing options? See how harbr.one compares with <Link href="/resources">Amazon S3, Backblaze B2, Wasabi, Cloudflare R2 and others</Link>.</p>
         </section>
       </main>
       <SiteFooter />
