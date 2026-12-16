@@ -61,7 +61,7 @@ Use Conventional Commit titles, such as `fix(gateway): refuse undeclared upload 
 
 ## Releases
 
-The version is `version` in `web/package.json` and `gateway/package.json`; keep the two equal. It follows [semantic versioning](https://semver.org) and is shown under the logo in the signed-in sidebar, with the deployed commit when the host provides `SOURCE_COMMIT`.
+The version is `version` in `web/package.json` and `gateway/package.json`; keep the two equal. It follows [semantic versioning](https://semver.org) and is shown under the logo in the signed-in sidebar, with the deployed commit when the host provides `SOURCE_COMMIT` (not on production, where `PUBLIC_INDEXING=true`).
 
 Work lands on `staging` through pull requests, and `staging` is released to `main`:
 
