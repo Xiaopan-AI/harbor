@@ -46,7 +46,7 @@ Each page under `/resources` is a file in `web/src/content/resources/` that expo
 
 ## Pages without analytics
 
-The access keys page shows secrets, so Google Tag Manager never runs there (`NO_ANALYTICS` in `web/src/app/analytics.tsx`). Link to such pages with a plain `<a>`, not `<Link>`, so the browser loads them fresh; `web/test/analytics.test.ts` checks this.
+The access keys page shows secrets, so Google Tag Manager never runs there (`NO_ANALYTICS` in `web/src/app/analytics.tsx`). Such pages are entered and left with full page loads, so they never share a browser page with a running Tag Manager: use `AppLink` (from `web/src/app/analytics.tsx`) instead of `<Link>` for links to them and for any link that can appear on them, such as the navigation. `web/test/analytics.test.ts` checks this.
 
 ## Before opening a pull request
 
