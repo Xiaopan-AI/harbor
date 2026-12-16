@@ -114,6 +114,7 @@ The webhook handler verifies the signature, handles each event once, and re-read
 
 Set `SUPERADMIN_ACCOUNT` to the administrator's email. Signed in with that verified address, the navigation shows **Admin** below the email; `/admin` is a plain 404 for everyone else, and every admin action checks again on the server. The panel shows:
 
+- **Usage:** for capacity planning. Space stored against space allotted (1 GB per free account, the paid blocks for paying ones), for free accounts, paying accounts and all together, with per-account averages and the share in use. Counts accounts with a redeemed invite; those still waiting for one are counted separately. Stored sizes are each account's latest measurement.
 - **Pending reviews:** requests to grow past 1 TB. Approving raises that account's limit; the customer then adds the storage as usual.
 - **Customers:** subscription state per account, and a refund that cancels the subscription at once and refunds either the unused time or the whole current period, through Stripe credit notes.
 - **Invite codes:** create codes with a note and see which were redeemed.
