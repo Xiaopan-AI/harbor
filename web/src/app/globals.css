@@ -5,6 +5,7 @@
   --radius: 8px;
 }
 * { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html, body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--font-sans), system-ui, sans-serif; font-size: 15px; line-height: 1.5; }
 a { color: var(--link); } a:hover { color: var(--link-hover); }
 h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.02em; text-wrap: balance; }
@@ -15,6 +16,9 @@ p { margin: 0; text-wrap: pretty; }
 .muted { color: var(--muted); } .small { font-size: 13px; } .error { color: var(--warn); font-weight: 500; }
 .stack { display: flex; flex-direction: column; gap: 16px; } .stack.lg { gap: 36px; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; } .row.between { justify-content: space-between; }
+/* Fields and long text (emails, Stripe IDs) shrink and wrap instead of widening the page on phones. */
+.row > label { min-width: 0; }
+summary, .rows p { overflow-wrap: anywhere; }
 .eyebrow { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 
 .shell { display: flex; flex-wrap: wrap; min-height: 100vh; }
@@ -45,6 +49,7 @@ p { margin: 0; text-wrap: pretty; }
 .panel { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 20px 24px; }
 .panel.strong { border-color: var(--ink); }
 .rows > * { padding: 14px 0; } .rows > * + * { border-top: 1px solid var(--line); } .rows > :first-child { padding-top: 0; } .rows > :last-child { padding-bottom: 0; }
+.form-grid > * { min-width: 0; }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 12px; align-items: end; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 20px; }
 .facts div { display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
@@ -60,12 +65,22 @@ th, td { padding: 14px 16px; text-align: left; border-bottom: 1px solid var(--li
 tbody tr:last-child > * { border-bottom: 0; }
 thead th { font-size: 13px; font-weight: 500; color: var(--muted); }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
+/* Admin tables: cells keep to one line, so rows stay one height; the wrapper scrolls sideways on phones. Notes wrap. */
+.admin .table-wrap :is(th, td) { white-space: nowrap; }
+.admin .table-wrap td.note { white-space: normal; min-width: 180px; overflow-wrap: anywhere; }
 
 label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
 /* Every visible field: text inputs with or without a type, numbers, dates, dropdowns and text areas. */
-input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), select, textarea { min-height: 44px; padding: 0 12px; border: 1px solid #A9ADA6; border-radius: 6px; background: #fff; color: var(--ink); font: inherit; }
+/* appearance: none so iPhone Safari draws dropdowns and date fields at our size, not its own; min-width: 0 so a
+   native date field can shrink to its column instead of pushing the page wider than the screen. */
+input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), select, textarea { -webkit-appearance: none; appearance: none; min-height: 44px; min-width: 0; max-width: 100%; margin: 0; padding: 0 12px; border: 1px solid #A9ADA6; border-radius: 6px; background-color: #fff; color: var(--ink); font: inherit; }
+select { padding-right: 36px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8' fill='none' stroke='%234A5359' stroke-width='1.6'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 14px center; }
+input[type="date"] { display: block; line-height: 42px; }
+input::-webkit-date-and-time-value { text-align: left; }
+/* Touch screens: 16px fields, or iPhone Safari zooms the page in whenever one is tapped. */
+@media (pointer: coarse) { input:not([type="hidden"]), select, textarea { font-size: 16px; } }
 textarea { padding: 10px 12px; resize: vertical; }
-input:read-only, select:disabled { background: #F1F2EE; }
+input:read-only, select:disabled { background-color: #F1F2EE; }
 .secret { flex: 1 1 280px; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 6px; background: #fff; overflow-wrap: anywhere; font-size: 14px; }
 /* Dialogs open from table cells; they must not inherit a cell's right alignment. */
 dialog { text-align: left; font-variant-numeric: normal; border: 1px solid var(--ink); border-radius: var(--radius); padding: 24px; max-width: min(440px, calc(100vw - 32px)); color: var(--ink); background: var(--panel); }
@@ -99,6 +114,7 @@ dialog::backdrop { background: rgb(16 22 28 / 0.45); }
 .faq dd { margin: 0; }
 
 /* Resources: index and articles. */
+.nowrap { white-space: nowrap; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .lede { font-size: 19px; line-height: 1.55; color: var(--muted); }
 .resources { max-width: 1080px; margin: 0 auto; padding: 24px 32px 32px; display: flex; flex-direction: column; gap: 40px; }

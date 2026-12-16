@@ -44,7 +44,7 @@ export default async function Admin() {
     try { codes = (await client.promotionCodes.list({ active: true, limit: 50, expand: ['data.promotion.coupon'] })).data; } catch { stripeError = true; }
   }
   return (
-    <div className="stack lg">
+    <div className="stack lg admin">
       <h1>Admin</h1>
 
       <section className="panel stack" aria-label="Usage">
@@ -76,8 +76,8 @@ export default async function Admin() {
             <tbody>{requests.map((q) => (
               <tr key={q.id}>
                 <th scope="row" style={{ fontWeight: 500 }}>{q.email}</th>
-                <td>{TB(q.current)}</td><td>{TB(q.blocks)}</td><td className="small">{q.note ?? '—'}</td><td className="muted">{day(q.createdAt)}</td>
-                <td className="num"><div className="row" style={{ justifyContent: 'flex-end' }}>
+                <td>{TB(q.current)}</td><td>{TB(q.blocks)}</td><td className="small note">{q.note ?? '—'}</td><td className="muted">{day(q.createdAt)}</td>
+                <td className="num"><div className="row" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
                   <form action={decideRequestAction}><input type="hidden" name="id" value={q.id} /><input type="hidden" name="decision" value="approve" /><button className="btn primary" type="submit">Approve</button></form>
                   <form action={decideRequestAction}><input type="hidden" name="id" value={q.id} /><input type="hidden" name="decision" value="decline" /><button className="linkish" type="submit">Decline</button></form>
                 </div></td>
@@ -94,7 +94,7 @@ export default async function Admin() {
             <details key={c.id}>
               <summary className="row between" style={{ cursor: 'pointer' }}>
                 <span style={{ fontWeight: 500 }}>{c.email ?? c.id}</span>
-                <span className="small muted">{c.subscriptionStatus ?? 'no subscription'} · {TB(c.blocks)} · {formatBytes(c.usedBytes)} used · since {day(c.subscriptionStartedAt)}{c.cancelAt ? ` · ends ${day(c.cancelAt)}` : ''}</span>
+                <span className="small muted">{c.subscriptionStatus ?? 'no subscription'} · {TB(c.blocks)} · {formatBytes(c.usedBytes)} used · <span className="nowrap">since {day(c.subscriptionStartedAt)}</span>{c.cancelAt && <> · <span className="nowrap">ends {day(c.cancelAt)}</span></>}</span>
               </summary>
               <div className="stack" style={{ marginTop: 12 }}>
                 <p className="small muted mono">{c.stripeCustomerId} · {c.stripeSubscriptionId ?? '—'} · limit {TB(Math.max(c.maxBlocks ?? 0, 4))}</p>
@@ -112,7 +112,7 @@ export default async function Admin() {
         <div className="table-wrap"><table style={{ minWidth: 520 }}>
           <thead><tr><th scope="col">Code</th><th scope="col">Note</th><th scope="col">Created</th><th scope="col">Redeemed</th></tr></thead>
           <tbody>{invites.map((i) => (
-            <tr key={i.code}><td className="mono">{i.code}</td><td className="small">{i.note ?? '—'}</td><td className="muted">{day(i.createdAt)}</td><td className="muted">{i.redeemedAt ? day(i.redeemedAt) : 'Not yet'}</td></tr>))}
+            <tr key={i.code}><td className="mono">{i.code}</td><td className="small note">{i.note ?? '—'}</td><td className="muted">{day(i.createdAt)}</td><td className="muted">{i.redeemedAt ? day(i.redeemedAt) : 'Not yet'}</td></tr>))}
           </tbody>
         </table></div>
       </section>
