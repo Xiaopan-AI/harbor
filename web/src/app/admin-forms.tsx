@@ -49,7 +49,7 @@ export function InviteMaker() {
         </label>
         <button className="btn primary" type="submit" disabled={pending}>Create</button>
       </div>
-      {state.codes && <p className="mono" role="status">{state.codes.join('  ')}</p>}
+      {state.codes && <p className="mono row" role="status">{state.codes.map((c) => <span key={c} style={{ whiteSpace: 'nowrap' }}>{c}</span>)}</p>}
       <Message state={state} />
     </form>
   );
