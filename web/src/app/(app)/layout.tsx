@@ -1,6 +1,8 @@
 import { Brand } from '../brand';
 import { NavFoot, NavLinks } from './nav';
 import { isSuperAdmin, requireTenant } from '@/lib/session';
+import { versionLabel } from '@/lib/version';
+import { version } from '../../../package.json';
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireTenant();
@@ -8,7 +10,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <div className="shell">
       <nav className="nav" aria-label="Main">
-        <Brand href="/dashboard" />
+        <div className="nav-head">
+          <Brand href="/dashboard" />
+          <span className="nav-version mono">{versionLabel(version, process.env.SOURCE_COMMIT)}</span>
+        </div>
         <NavLinks />
         <NavFoot admin={admin} email={user.email} />
       </nav>

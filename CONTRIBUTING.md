@@ -58,3 +58,19 @@ The access keys page shows secrets and the admin panel moves money, so Google Ta
 - Say what you tested and what still needs checking against a real storage provider or backup client.
 
 Use Conventional Commit titles, such as `fix(gateway): refuse undeclared upload sizes`. Contributions are made under the project's MIT License.
+
+## Releases
+
+The version is `version` in `web/package.json` and `gateway/package.json`; keep the two equal. It follows [semantic versioning](https://semver.org) and is shown under the logo in the signed-in sidebar, with the deployed commit when the host provides `SOURCE_COMMIT`.
+
+Work lands on `staging` through pull requests, and `staging` is released to `main`:
+
+1. In a pull request to `staging`, set the new version in both `package.json` files (and their lockfiles, with `npm version <x.y.z> --no-git-tag-version` in each directory).
+2. Open a pull request from `staging` to `main` and merge it with **Create a merge commit**, never squash or rebase, so `main` keeps `staging`'s commits and the next release shows only new work.
+3. Tag the merge commit on `main` and publish a release:
+   ```sh
+   git fetch origin && git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z
+   gh release create vX.Y.Z --generate-notes
+   ```
+
+Versions are released once, from `main`. Staging shows the upcoming version with its commit, which tells its builds apart.
