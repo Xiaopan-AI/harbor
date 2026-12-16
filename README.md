@@ -1,103 +1,137 @@
-# Harbor
+<div align="center">
 
-**S3-compatible storage for backups. One endpoint, your own access keys, encrypted at rest.**
+<img src="web/public/brand/harbr-icon-192.png" alt="" width="96" height="96">
 
-Harbor is the open-source service behind [harbr.one](https://harbr.one): a multi-user S3 endpoint for database dumps and server backups. Point Coolify, Dokploy, restic, rclone or the AWS CLI at it. Each account gets its own isolated, encrypted storage, as many access keys as it needs, and a small web dashboard. Storage is provided by [rclone](https://rclone.org/) over a cloud drive (pCloud today; the backend is swappable).
+# harbr.one
 
-A project by [Xiaopan AI](https://www.xiaopan.ai). Licensed under [MIT](LICENSE).
+**Simple S3-compatible storage for your backups. Set it up once and forget it.**
 
-> **Early and invite-only.** rclone labels `serve s3` experimental and Harbor inherits its limits (see [Compatibility](#compatibility)). Test a full backup and restore with your own tools before relying on it, and keep an independent copy of anything important.
+[![CI](https://github.com/Xiaopan-AI/harbor/actions/workflows/ci.yml/badge.svg)](https://github.com/Xiaopan-AI/harbor/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Using harbr.one
+[Hosted service](https://harbr.one) · [Self-hosting](#self-hosting) · [Docs](docs/) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
-1. Sign in at [harbr.one](https://harbr.one) with Google and redeem your invite code.
-2. On **Access keys**, create a key. The secret is shown once: copy it into your backup tool or password manager straight away.
-3. On **Storage**, create a bucket, or let your backup tool create it.
+</div>
 
-Every account starts with 256 MB free. Paid storage comes in 250 GB blocks: the first block raises the total to 250 GB, each further block adds 250 GB. (Blocks are not on sale yet.)
+---
 
-### Client settings
+harbr.one is a multi-user S3 endpoint built for backups. Point Coolify, Dokploy or any app with S3 backups built in at it, and each account gets its own isolated, encrypted storage, as many access keys as it needs, and a small dashboard. Under the hood it runs [rclone](https://rclone.org/) over a cloud drive (pCloud today; the backend is swappable).
+
+This repository is the whole service: run it yourself, or use the hosted version at [harbr.one](https://harbr.one).
+
+> [!NOTE]
+> harbr.one is young and invite-only. Test a full backup **and** a restore with your own tools before relying on it, and keep a second copy of anything you cannot afford to lose.
+
+## Features
+
+- **Works with what you already use.** Coolify, Dokploy, Cloudron, Dokku, TrueNAS, Synology Hyper Backup, UpdraftPlus, restic and other S3 clients.
+- **Encrypted at rest.** File contents and names are encrypted with keys unique to each account before they reach the storage provider.
+- **A key per server.** Create as many access keys as you need, make them read-only or expiring, and revoke them instantly. Secrets are shown once.
+- **No surprise bills.** When an account's space is full, uploads are refused; reading and deleting keep working. No per-request or download fees on the hosted service.
+- **Private by default.** No public buckets. Share a single file with a signed link that expires within 7 days.
+- **Self-hostable.** Two Docker images and Postgres. MIT licensed.
+
+## Quick start
+
+1. Sign in at [harbr.one](https://harbr.one) and redeem your invite code.
+2. Under **Access keys**, create a key and copy the secret. It is shown only once.
+3. Paste these settings into your backup app:
 
 | Setting | Value |
 | --- | --- |
 | Endpoint | `https://s3.harbr.one` |
 | Region | `us-east-1` |
-| Addressing | Path-style (`force path style` / `use path style endpoint`: on) |
-| Access key ID / secret | A key from the dashboard |
-| Bucket | Any name you created, 3–63 lowercase letters, digits and hyphens |
+| Path-style addressing | On (sometimes called "force path style") |
+| Access key and secret | From the dashboard |
+| Bucket | Any name: 3–63 lowercase letters, digits and hyphens |
+
+That is all. In Coolify or Dokploy, add these as an S3 destination and switch on scheduled backups. From a terminal:
 
 ```sh
 export AWS_ACCESS_KEY_ID=HBR... AWS_SECRET_ACCESS_KEY=... AWS_DEFAULT_REGION=us-east-1
-aws --endpoint-url https://s3.harbr.one s3 cp dump.sql.gz s3://my-bucket/postgres/
+aws --endpoint-url https://s3.harbr.one s3 cp dump.sql.gz s3://my-backups/postgres/
 ```
 
-- **Keys.** Every key reaches all of the account's buckets. Give each server its own key, so one can be revoked without touching the others. A key can be read-only and can expire; revoking takes effect on the next request.
-- **Sharing.** Everything is private. A presigned URL (`aws s3 presign`) shares one object for up to 7 days.
-- **Usage.** The dashboard's sizes are re-measured a few minutes after a write. Uploads that would exceed the allowance are refused with `QuotaExceeded`; reading and deleting always work.
+**Pricing on the hosted service:** 256 MB free, no card. Then 500 GB for €2.99 a month and €1.49 per extra 250 GB, plus VAT. Storage is in the United States.
 
-### Encryption
+## Good to know
 
-Each account's files are encrypted with keys unique to that account (rclone `crypt`: XSalsa20-Poly1305 contents, encrypted file and folder names) before they reach the storage provider, so the provider sees only ciphertext.
+harbr.one covers the part of S3 that backups need: buckets, upload, download, list, delete, multipart uploads and signed links. It does not offer versioning, Object Lock, lifecycle rules, bucket policies, ACLs or public buckets.
 
-This is **encryption at rest, not end-to-end encryption.** S3 clients send plaintext over TLS, and S3 request signing requires the server to hold each secret, so whoever runs the gateway could read data passing through it. For zero-knowledge backups, encrypt before uploading (restic, Kopia, `age`, or your tool's own encryption).
-
-### Compatibility
-
-Harbor speaks the S3 subset that backup tools use: buckets, put/get/list/delete, multipart uploads, presigned URLs. It does **not** offer versioning, Object Lock, lifecycle rules, bucket policies, ACLs, public buckets, or persistent object metadata. In particular:
-
-- Server-side copy (`CopyObject`, so `aws s3 cp/mv` between two Harbor paths) and browser form uploads are refused. Upload the object again instead.
-- Uploads must declare their size (every common client does).
-- An object's `ETag` is only returned to the key that uploaded it, until the gateway restarts; otherwise it is empty.
-- A multipart upload must be finished with the key that started it, and an upload in progress during a gateway update fails and has to be resent.
-- Two keys of one account can disagree for up to 15 seconds after a change, because each key has its own short listing cache.
+- **Encryption is at rest, not end-to-end.** S3 clients send plaintext over TLS and S3 signing means the server holds each secret, so whoever runs the gateway could read data passing through. For backups only you can read, encrypt before uploading (restic, Kopia, `age`, or your app's own option).
+- **Every key reaches every bucket in its account.** Give each server its own key, so one can be revoked without touching the others. Projects that must not see each other belong in separate accounts.
+- **Server-side copies are refused** (`aws s3 cp/mv` between two harbr.one paths). Upload the file again instead. Browser form uploads are refused too, and uploads must declare their size, which every common client does.
+- **ETags** are returned only to the key that uploaded an object, until the gateway restarts.
+- **Multipart uploads** must finish with the key that started them, and one in progress during a gateway update has to be resent.
+- **Usage** in the dashboard is re-measured a few minutes after a write, and two keys of one account can disagree for up to 15 seconds after a change.
+- **One copy.** Data is stored once at the storage provider, with no replication.
 
 ## How it works
 
 ```text
 browser ──► harbr.one      web (Next.js) ──► Postgres
-                              │  Logto sign-in
+                              │  Logto sign-in · Stripe billing
                               │  private network
 S3 client ─► s3.harbr.one ─► gateway: edge proxy ─► rclone serve s3 ─► crypt ─► pCloud
 ```
 
-- **`web/`** — Next.js dashboard and internal API: accounts, invites, access keys, buckets, usage. It stores S3 secrets and per-account encryption passwords only **wrapped** (RSA-OAEP) to the gateway's public key, so a copy of the database reveals none of them. (Control of the running web app or the live database is still enough to issue a new key; see [SECURITY.md](SECURITY.md).)
-- **`gateway/`** — one container with rclone and a small Node process. A deny-only edge proxy in front of `rclone serve s3` enforces revocation, read-only keys, quotas, size limits and presign expiry; rclone verifies every signature. An auth proxy unwraps a key's material and points rclone at that account's encrypted folder. A private admin listener lets web create and delete buckets and measure usage.
-- **Postgres** — users, invites, keys, usage and an audit log.
+| Part | What it does |
+| --- | --- |
+| [`web/`](web/) | Next.js dashboard, landing and comparison pages, billing, and an internal API: accounts, invites, keys, buckets, usage. S3 secrets and per-account encryption passwords are stored only wrapped (RSA-OAEP) to the gateway's public key, so a copy of the database reveals none of them. |
+| [`gateway/`](gateway/) | One container with rclone and a small Node process. A deny-only edge proxy enforces revocation, read-only keys, quotas, size limits and link expiry; rclone verifies every signature; an auth proxy unwraps a key and points rclone at that account's encrypted folder. |
+| Postgres | Users, invites, keys, usage, subscriptions and an audit log. |
 
-The web app also serves the public landing page and the comparison pages at `/resources`. Search engines may index them only when `PUBLIC_INDEXING=true` is set, and Google Tag Manager loads only when `GTM_ID` is set; production sets both and staging neither.
-
-Each account's storage lives in a random folder (`u_…`) under one root folder in the storage account; bucket and object names inside it are encrypted.
+Each account lives in a random folder (`u_…`) under one root folder in the storage account, and bucket and object names inside it are encrypted. The code and environment variables still use the project's working name, Harbor (`HARBOR_*`).
 
 ## Self-hosting
 
-Harbor deploys as two Dockerfile applications plus Postgres; there is no Compose file, so both can do rolling updates.
+harbr.one deploys as two Dockerfile applications plus Postgres, with no Compose file, so both can do rolling updates.
 
-- [docs/deployment.md](docs/deployment.md) — production deployment, backups and upgrades.
-- [docs/staging-coolify.md](docs/staging-coolify.md) — step-by-step Coolify setup with an acceptance checklist.
-- [docs/configuration.md](docs/configuration.md) — every environment variable, the scheduled task and invites.
-- [SECURITY.md](SECURITY.md) — threat model and operating boundaries.
+You need:
 
-You need: a Logto tenant (or any OIDC setup you adapt `web/src/lib/session.ts` to), a pCloud account and its rclone OAuth token (or any rclone remote), and a host with working disk for multipart uploads.
+- a [Logto](https://logto.io) tenant (or another OIDC provider, by adapting [`web/src/lib/session.ts`](web/src/lib/session.ts));
+- a pCloud account and its rclone OAuth token (or any rclone remote);
+- a host with spare disk for multipart uploads;
+- optionally, a Stripe account for paid storage.
 
-**Back up two things, separately and off-platform: the Postgres database and the gateway private key.** Losing either one makes every stored file permanently unreadable.
+| Guide | Covers |
+| --- | --- |
+| [docs/deployment.md](docs/deployment.md) | Production deployment, backups and upgrades |
+| [docs/staging-coolify.md](docs/staging-coolify.md) | Step-by-step Coolify setup with an acceptance checklist |
+| [docs/configuration.md](docs/configuration.md) | Every environment variable, billing, the admin panel, scheduled tasks and invites |
+| [SECURITY.md](SECURITY.md) | Threat model and operating boundaries |
+
+> [!IMPORTANT]
+> Back up two things, separately and off-platform: **the Postgres database** and **the gateway private key**. Losing either one makes every stored file permanently unreadable.
 
 ## Development
 
 Node 24 for both packages; Docker for the gateway's end-to-end tests.
 
 ```sh
-cd gateway && npm test                          # unit tests, no dependencies
+# gateway: unit tests (no dependencies), then end-to-end against the real image
+cd gateway && npm test
 docker build -t harbor-gateway:test . && \
   HARBOR_TEST_IMAGE=harbor-gateway:test node --test --test-timeout=300000 test/integration.test.mjs
 
+# web: type-check and tests, then run it locally
 cd web && npm ci && npm run typecheck && npm test
-cp .env.example .env.local                      # fill in, then: npm run db:migrate && npm run dev
+cp .env.example .env.local   # fill in, then:
+npm run db:migrate && npm run dev
 ```
 
-The end-to-end tests run the real gateway image against a local folder and a stub web app; they never touch pCloud. See [CONTRIBUTING.md](CONTRIBUTING.md).
+The end-to-end tests run the real gateway image against a local folder and a stub web app; they never touch pCloud.
 
-Changes go through pull requests. Never include tokens, secrets, database dumps or private file names in issues or commits. Report vulnerabilities privately to **hello@xiaopan.ai**.
+## Contributing
 
-## Acknowledgements
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first; it covers the layout, the checks to run and the rules for the comparison pages. Never put tokens, secrets, database dumps or private file names in issues or commits.
 
-Harbor builds on [rclone](https://rclone.org/); see [third-party notices](THIRD_PARTY_NOTICES.md). It is an independent Xiaopan AI project, not affiliated with pCloud, Amazon Web Services, Coolify or Dokploy.
+## Security
+
+Please report vulnerabilities privately to **hello@xiaopan.ai**, not in a public issue. See [SECURITY.md](SECURITY.md) for what the service protects against and what it does not.
+
+## License
+
+[MIT](LICENSE) © [Xiaopan AI](https://www.xiaopan.ai)
+
+Built on [rclone](https://rclone.org/); see the [third-party notices](THIRD_PARTY_NOTICES.md). harbr.one is an independent project, not affiliated with pCloud, Amazon Web Services, Coolify or Dokploy.

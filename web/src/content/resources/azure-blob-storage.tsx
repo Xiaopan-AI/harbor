@@ -5,54 +5,47 @@ export const azureBlobStorage: Article = {
   slug: 'harbr-one-vs-azure-blob-storage',
   competitor: 'Azure Blob Storage',
   title: 'harbr.one vs Azure Blob Storage for S3 backups',
-  description: 'Azure Blob Storage has no S3 API, so Coolify, Dokploy and other S3 backup tools cannot write to it without a gateway. Here is how the two compare.',
+  description: 'Azure Blob Storage does not speak S3, so Coolify, Dokploy and other S3 backup tools cannot use it without extra software. How harbr.one compares.',
   published: '2026-12-16',
   updated: '2026-12-16',
   checked: '2026-12-16',
   rows: [
-    { label: 'S3 API', harbor: 'Yes, native', them: 'No. S3-only tools need a third-party gateway' },
-    { label: 'Pricing', harbor: harborPrice(), them: '$0.0208 per GB-month (Hot, LRS, East US), plus operations and downloads' },
+    { label: 'Works with S3 backup tools', harbor: 'Yes, it is S3', them: 'No; needs a gateway you run yourself' },
+    { label: 'Price', harbor: harborPrice(), them: '$0.0208 per GB a month, plus operations and downloads' },
     { label: 'Free to start', harbor: HARBOR.free, them: '$200 credit for 30 days; card and phone number required' },
-    { label: 'Downloads (restores)', harbor: 'No download fees', them: 'First 100 GB a month free, then $0.087 per GB' },
-    { label: 'Spending cap', harbor: 'Built in: uploads past your storage are refused, never billed', them: 'Only on free and credit-based subscriptions, not pay-as-you-go' },
-    { label: 'Credentials', harbor: 'Access key pairs, one per server, read-only or expiring', them: 'Account keys with full access, or SAS tokens and Entra ID roles' },
-    { label: 'Encryption at rest', harbor: 'Always on, keys unique to your account', them: 'Always on (AES-256); customer-managed keys available' },
-    { label: 'Immutability', harbor: 'Not available', them: 'Versioning and WORM retention policies' },
-    { label: 'Redundancy (cheapest tier)', harbor: HARBOR.durability, them: 'LRS: three copies in one datacentre' },
+    { label: 'Restoring your backups', harbor: 'Free', them: 'First 100 GB a month free, then $0.087 per GB' },
+    { label: 'Spending cap', harbor: 'Built in: when your space is full, uploads stop and the bill stays the same', them: 'Only on free and credit-based subscriptions' },
+    { label: 'A key for each server', harbor: 'One click', them: 'Account keys with full access, or Azure\'s own token types' },
+    { label: 'Undeletable backups', harbor: 'Not offered', them: 'Available' },
+    { label: 'Copies kept', harbor: HARBOR.durability, them: 'Three copies in one data centre (cheapest tier)' },
   ],
   costs: [{ gb: 100, them: '$2.08' }, { gb: 500, them: '$10.40' }, { gb: 1000, them: '$20.80' }, { gb: 2000, them: '$41.60' }],
   costNote: 'Azure: Hot LRS in East US, before operations and downloads; restoring 1 TB adds about $78.',
   chooseHarbor: [
-    'Your backup tool writes to S3: Coolify, Dokploy, most backup plugins, aws-cli scripts.',
-    'You want an access key and secret per server, not account keys or SAS tokens.',
+    'Your backups come from Coolify, Dokploy or another tool that speaks S3.',
+    'You want a simple key per server.',
     'You want a fixed bill with free restores.',
-    'You store hundreds of gigabytes: 500 GB is €2.99 a month plus VAT, against $10.40 in Hot storage before downloads.',
+    'You keep a few hundred gigabytes: 500 GB is €2.99 a month plus VAT, against $10.40 on Azure before downloads.',
   ],
   chooseThem: [
-    'You store well under 150 GB and rarely restore: per-GB storage then costs less than harbr.one\'s €2.99 starting plan.',
-    'Your company runs on Microsoft 365 and Azure and needs Entra ID access control and Azure compliance.',
-    'Your tools speak the Azure Blob API natively.',
-    'You need immutable (WORM) retention or geo-redundant storage.',
+    'Your tools speak Azure\'s own storage language, you store well under 150 GB and you rarely restore.',
+    'Your company already runs on Microsoft 365 and Azure.',
+    'You need backups that nobody can delete for a set time, or copies in several regions.',
   ],
   body: (
     <>
-      <p>This comparison is short because of one fact: Azure Blob Storage does not speak S3. Microsoft documents no S3-compatible endpoint, and its own Q&amp;A pages point people who need one to third-party gateways. Coolify's list of supported S3 providers does not include Azure, and Dokploy's backup destinations are all S3.</p>
+      <p>This one is short. Azure Blob Storage does not speak S3, the language Coolify, Dokploy and most backup tools use. To use it you would run a translation service yourself, keep it updated and trust it with your keys: a second thing to look after, just for backups.</p>
+      <p>harbr.one is S3. Paste the address and a key into your backup settings and you are done.</p>
 
-      <h2>No S3 means another moving part</h2>
-      <p>To send Coolify or Dokploy backups to Azure you would run an S3-to-Azure gateway yourself, such as the open-source s3proxy, keep it patched, and trust it with your credentials. That is a second service to operate for the sake of a backup target. harbr.one is an S3 endpoint: you paste the endpoint, access key and secret into the backup settings and you are done.</p>
-
-      <h2>Credentials built for a different world</h2>
-      <p>An Azure storage account key grants full access to everything in the account, and Microsoft recommends disabling it in favour of Entra ID roles or SAS tokens. Those are good tools inside an Azure organisation, but none of them is the access-key-and-secret pair a self-hosted backup tool expects. On harbr.one each server gets its own key, read only or read and write, optionally expiring, and revocable in one click.</p>
-
-      <h2>Cost when you restore</h2>
-      <p>Hot LRS storage in East US is about $0.0208 per GB-month, so storing backups is cheap. Restoring them is not: after 100 GB a month free, downloads cost $0.087 per GB, about $78 for a 1 TB restore and roughly $100 for that month in total. Cool and Cold tiers lower storage costs but add retrieval fees, and the Cold tier bills each nightly dump for 90 days. A spending limit exists only on free and credit-based subscriptions, not pay-as-you-go.</p>
-      <p className="note">On harbr.one you pay for storage only. Restores add nothing.</p>
+      <h2>What a restore costs</h2>
+      <p>Storing on Azure is cheap. Getting it back is not: after 100 GB a month, downloads cost $0.087 per GB, about $78 more for a 1 TB restore. Spending limits only exist on free and credit-based subscriptions.</p>
+      <p className="note">On harbr.one you pay for space only. Restores are free.</p>
 
       <h2>Where Azure is better</h2>
-      <p>Azure has blob versioning, immutable WORM policies that cannot be shortened once locked, customer-managed keys, and zone or geo-redundant storage options. The cheapest LRS tier keeps three copies in a single datacentre; harbr.one keeps a single copy at its storage provider. For regulated workloads already inside Azure, Blob Storage is the natural choice.</p>
+      <p>Azure can lock backups so they cannot be deleted, keep copies in several places, and fits naturally if your company already runs on Microsoft. harbr.one keeps one copy and has no lock.</p>
 
       <h2>The short version</h2>
-      <p>If your tools speak S3, Azure Blob Storage needs a gateway before it can even be compared. harbr.one is the S3 endpoint itself, with per-server keys, free restores and a bill that cannot run away.</p>
+      <p>If your tools speak S3, Azure needs extra software before it even works. harbr.one works out of the box, with free restores and a fixed price.</p>
     </>
   ),
   sources: [

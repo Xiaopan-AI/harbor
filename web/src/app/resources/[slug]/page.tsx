@@ -87,7 +87,7 @@ export default async function ResourceArticle({ params }: Props) {
           <aside className="cta panel strong" aria-label="Try harbr.one">
             <div className="stack" style={{ gap: 6 }}>
               <h2>Try harbr.one</h2>
-              <p className="muted">{HARBOR.free}. Point your backup tool at one S3 endpoint; every file is encrypted with keys unique to your account. {HARBOR.access}.</p>
+              <p className="muted">Point Coolify, Dokploy or your backup app at harbr.one once and forget about it. {HARBOR.free}. {HARBOR.access}.</p>
             </div>
             <form action={signInAction}><button className="btn primary" type="submit">Redeem an invite</button></form>
           </aside>

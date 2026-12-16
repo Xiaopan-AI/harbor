@@ -9,6 +9,6 @@ export const absolute = (path: string) => `${siteUrl()}${path.startsWith('/') ? 
 export const indexable = () => env().PUBLIC_INDEXING === 'true';
 
 export const SITE_NAME = 'harbr.one';
-export const SITE_TAGLINE = 'S3-compatible backup storage, encrypted at rest';
+export const SITE_TAGLINE = 'Simple, low-cost backup storage';
 export const SITE_DESCRIPTION =
-  'S3-compatible storage for database dumps and server backups. Works with Coolify, Dokploy, restic, rclone and the AWS CLI. Encrypted at rest with keys unique to your account.';
+  'Simple, low-cost backup storage for your servers. Works with Coolify, Dokploy and other apps with S3 backups built in. 500 GB for €2.99 a month, encrypted at rest.';

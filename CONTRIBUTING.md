@@ -42,6 +42,7 @@ Each page under `/resources` is a file in `web/src/content/resources/` that expo
 - **Costs:** `costs` gives the competitor's monthly storage price at 100 GB, 500 GB, 1 TB and 2 TB, before tax, in its own currency; harbr.one's side is computed from `harborMonthly`. Say what the figure leaves out in `costNote`. Euro and dollar prices are not converted, so never call harbr.one cheaper where the two are close.
 - **Consistent:** take harbr.one's own facts from `harbor.ts`, and change them there when the service changes.
 - **Named:** user-facing copy says "harbr.one", never "Harbor".
+- **Plain:** write for people who want backups to just work, not for storage engineers. Say "a lock that stops backups being deleted", not the API name alone; skip protocol details. The pitch is simple, set up once, low cost: most people never outgrow the 500 GB plan.
 - **Short descriptions:** keep `description` under 160 characters, because search engines cut it there.
 
 ## Pages without analytics
