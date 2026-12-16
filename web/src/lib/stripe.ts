@@ -116,6 +116,9 @@ export async function checkoutUrl(user: User): Promise<string> {
   const { data: open } = await must().checkout.sessions.list({ customer, status: 'open', limit: 10 });
   const reusable = open.find((s) => s.mode === 'subscription' && s.url && s.expires_at - Date.now() / 1000 > 15 * 60);
   if (reusable?.url) return reusable.url;
+  // The key covers concurrent clicks but changes once a checkout completes, so buying again soon
+  // after a withdrawal gets a new session instead of Stripe's saved, already-completed one.
+  const { data: [last] } = await must().checkout.sessions.list({ customer, status: 'complete', limit: 1 });
   const session = await must().checkout.sessions.create({
     mode: 'subscription',
     customer,
@@ -129,7 +132,7 @@ export async function checkoutUrl(user: User): Promise<string> {
     allow_promotion_codes: true,
     success_url: `${e.APP_URL}/billing?checkout=done`,
     cancel_url: `${e.APP_URL}/billing`,
-  }, { idempotencyKey: `checkout-${user.id}-${Math.floor(Date.now() / 600_000)}` });
+  }, { idempotencyKey: `checkout-${user.id}-${last?.id ?? 'first'}-${Math.floor(Date.now() / 600_000)}` });
   return session.url!;
 }
 
