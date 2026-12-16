@@ -21,7 +21,6 @@ const FAQ = [
   { q: 'How much space do I need?', a: 'Less than you think: compressed database backups are small, and most people never outgrow the 500 GB plan. Start with 1 GB free and upgrade when you need to.' },
   { q: 'How does pricing work?', a: 'Every account starts with 1 GB free, no card needed. 500 GB is €2.99 a month, and each extra 250 GB adds €1.49, with more than 1 TB after a quick review. Prices exclude VAT. Restores and requests are free, and when your space is full, uploads stop: your bill never grows on its own.' },
   { q: 'Is my data safe?', a: 'Your files and their names are encrypted with keys unique to your account before they are stored, so they are unreadable at our storage provider. For backups that only you can ever read, use an app that also encrypts before uploading, such as restic.' },
-  { q: 'Where is my data stored?', a: 'In the United States.' },
   { q: 'What is harbr.one not for?', a: 'It is made for backups only: it does not host websites or public files. It keeps one copy and cannot lock backups against deletion, so keep a second copy of anything irreplaceable.' },
 ];
 
@@ -55,10 +54,12 @@ secret     shown once, then gone`}</div>
         </section>
         <section className="faq" aria-labelledby="faq">
           <h2 id="faq">Questions</h2>
-          <dl>
-            {FAQ.map((f) => <div key={f.q}><dt>{f.q}</dt><dd className="muted">{f.a}</dd></div>)}
-          </dl>
-          <p className="muted">Comparing options? See how harbr.one compares with <Link href="/resources">Amazon S3, Backblaze B2, Wasabi, Cloudflare R2 and others</Link>.</p>
+          <div className="stack lg">
+            <dl>
+              {FAQ.map((f) => <div key={f.q}><dt>{f.q}</dt><dd className="muted">{f.a}</dd></div>)}
+            </dl>
+            <p className="muted">Comparing options? See how harbr.one compares with <Link href="/resources">Amazon S3, Backblaze B2, Wasabi, Cloudflare R2 and others</Link>.</p>
+          </div>
         </section>
       </main>
       <SiteFooter />

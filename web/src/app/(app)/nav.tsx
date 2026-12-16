@@ -14,13 +14,13 @@ export function NavLinks() {
   );
 }
 
-/** Bottom of the sidebar: Admin (owner only), the signed-in email, and Sign out, styled like the links above. */
+/** Bottom of the sidebar: the signed-in email, then Admin (owner only) and Sign out, styled like the links above. */
 export function NavFoot({ admin, email }: { admin: boolean; email: string | null }) {
   const path = usePathname();
   return (
     <div className="nav-foot">
-      {admin && <AppLink className="nav-link" href="/admin" aria-current={path === '/admin' ? 'page' : undefined}>Admin</AppLink>}
       {email && <span className="nav-email">{email}</span>}
+      {admin && <AppLink className="nav-link" href="/admin" aria-current={path === '/admin' ? 'page' : undefined}>Admin</AppLink>}
       <form action={signOutAction}><button className="nav-link" type="submit">Sign out</button></form>
     </div>
   );
