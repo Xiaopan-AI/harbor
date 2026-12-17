@@ -63,7 +63,11 @@ Use Conventional Commit titles, such as `fix(gateway): refuse undeclared upload 
 
 The version is `version` in `web/package.json` and `gateway/package.json`; keep the two equal. It follows [semantic versioning](https://semver.org) and is shown under the logo in the signed-in sidebar, with the deployed commit when the host provides `SOURCE_COMMIT` (not on production, where `PUBLIC_INDEXING=true`).
 
-Work lands on `staging` through pull requests, and `staging` is released to `main`:
+Pull requests go to `main`, which is production. The staging environment is normally stopped; it is started only for a change that needs testing in an environment of its own, such as a risky migration or a billing change.
+
+To release a version without staging, set the new version in both `package.json` files in a pull request to `main` (see step 1 for the command), then tag `main` as in step 3.
+
+For a release tested on staging, first bring `staging` up to date with `main`, then:
 
 1. In a pull request to `staging`, set the new version in both `package.json` files (and their lockfiles, with `npm version <x.y.z> --no-git-tag-version` in each directory).
 2. Open a pull request from `staging` to `main` and merge it with **Create a merge commit**, never squash or rebase, so `main` keeps `staging`'s commits and the next release shows only new work.

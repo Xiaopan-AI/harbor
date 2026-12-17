@@ -155,6 +155,12 @@ dialog::backdrop { background: rgb(16 22 28 / 0.45); }
 .more h2 { font-size: 18px; margin-bottom: 12px; }
 .more-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 8px 24px; }
 
+/* Side by side (the 220px bar and 560px page fit on one row): the sidebar stays put while the page scrolls.
+   It scrolls on its own if the window is too short for it. */
+@media (min-width: 780px) {
+  .nav { position: sticky; top: 0; align-self: flex-start; height: 100vh; overflow-y: auto; }
+}
+
 @media (max-width: 640px) {
   .site-header, .landing, .resources, .article-wrap { padding-left: 20px; padding-right: 20px; }
   .site-footer { width: calc(100% - 40px); }
