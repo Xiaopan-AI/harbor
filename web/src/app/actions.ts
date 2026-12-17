@@ -8,6 +8,7 @@ import { db, schema } from '@/db';
 import { createBucket, deleteBucket, invalidate, refreshUsage } from '@/lib/gateway';
 import { isBucketName, newAccessKeyId, newCryptPassword, newSecretAccessKey, newTenantId } from '@/lib/ids';
 import { audit } from '@/lib/internal';
+import { normalizeInviteCode } from '@/lib/invite-code';
 import { MAX_KEYS_PER_USER } from '@/lib/quota';
 import { logtoConfig, requireTenant, requireUser } from '@/lib/session';
 import { wrap } from '@/lib/wrap';
@@ -20,7 +21,7 @@ export async function signOutAction() { await signOut(logtoConfig()); }
 export async function redeemInvite(_: FormState, form: FormData): Promise<FormState> {
   const user = await requireUser();
   if (user.tenant) redirect('/dashboard');
-  const code = String(form.get('code') ?? '').trim().toUpperCase();
+  const code = normalizeInviteCode(String(form.get('code') ?? ''));
   const redeemed = await db().transaction(async (tx) => {
     // Lock the user first, so two redemptions by the same user run one after the other and the
     // second sees the storage the first one set up instead of replacing it.

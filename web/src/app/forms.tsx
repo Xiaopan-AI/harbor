@@ -1,16 +1,34 @@
 'use client';
 import { useActionState, useEffect, useRef, useState } from 'react';
 import { createBucketAction, createKey, deleteBucketAction, redeemInvite, type FormState } from './actions';
+import { editInviteCode } from '@/lib/invite-code';
 import { showNewKey } from '@/lib/new-key';
 
 const none: FormState = {};
 
 export function InviteForm() {
   const [state, action, pending] = useActionState(redeemInvite, none);
+  const [code, setCode] = useState('');
+  // Writes the dashes in as people type or paste, keeping the cursor where they were editing.
+  const format = (input: HTMLInputElement, backspace = false) => {
+    const next = editInviteCode(input.value, input.selectionStart ?? input.value.length, backspace);
+    if (input.value !== next.value) {
+      input.value = next.value;
+      input.setSelectionRange(next.cursor, next.cursor);
+    }
+    setCode(next.value);
+  };
   return (
     <form action={action} className="stack">
       <label htmlFor="invite-code">Invite code
-        <input id="invite-code" name="code" type="text" className="mono" placeholder="ABCD-EFGH-JKLM" autoComplete="off" required />
+        <input id="invite-code" name="code" type="text" className="mono" placeholder="ABCD-EFGH-JKLM" required
+          autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} value={code}
+          onChange={(e) => {
+            const { isComposing, inputType } = e.nativeEvent as InputEvent;
+            // Some keyboards build up a word before committing it; changing the text meanwhile garbles it.
+            if (isComposing) setCode(e.target.value); else format(e.target, inputType === 'deleteContentBackward');
+          }}
+          onCompositionEnd={(e) => format(e.currentTarget)} />
       </label>
       {state.error && <p className="error" role="alert">{state.error}</p>}
       <button className="btn primary" type="submit" disabled={pending}>Redeem</button>

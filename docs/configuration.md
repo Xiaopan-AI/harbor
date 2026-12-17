@@ -70,7 +70,7 @@ The web app checks its settings when it first serves a request; if any are missi
 | `GTM_ID` | Optional. A Google Tag Manager container ID (`GTM-…`), loaded on every page except Access keys (`/keys`) and the admin panel (`/admin`), which are always opened and left with a full page load, so they never share a browser page with a running Tag Manager. Set it in production only, so staging and local visits stay out of the analytics. |
 | `SOURCE_COMMIT` | Optional, read at runtime. The deployed git commit, shown next to the version under the logo (`v0.2.0 · 381a492`) so you can tell which build is running. Ignored on production (`PUBLIC_INDEXING=true`), which shows only the version. Coolify sets it in every container by default; elsewhere, pass it yourself or leave it unset to show only the version. |
 
-Who may sign up is decided in Logto (harbr.one accepts Google accounts only). Signing in creates a login but no storage: an account gets storage only after redeeming an invite code.
+Who may sign up is decided in Logto (harbr.one accepts Google accounts only). Signing in creates a login but no storage: an account gets storage only after redeeming an invite code. Codes are accepted in any case, with or without their dashes.
 
 ## Scheduled usage measurement
 
