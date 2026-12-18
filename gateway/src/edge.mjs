@@ -85,7 +85,9 @@ function sendError(req, res, { status, code, message }) {
   req.resume(); // discard any body the client is still sending
 }
 
-export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes = 0, freeBytes }) {
+// signedByHolder(accessKeyId, request): whether a request the edge refuses itself was really signed
+// with that key; without it no refusal is reported as "full".
+export function createEdge({ keys, activity, signedByHolder, upstreamPort, tempDir, minFreeBytes = 0, freeBytes }) {
   const inFlight = new Map();  // access key id -> open requests
   const reserved = new Map();  // tenant -> bytes of uploads in progress
   const completes = new Map(); // upload -> promise of the first CompleteMultipartUpload result
@@ -150,8 +152,15 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
       - (state && partNumber ? keys.ledger.partBytes(state.tenant, uploadKey, partNumber) : 0);
     const refusal = decide({ method: req.method, headers: req.headers, url }, id, state, pending);
     if (refusal) {
-      if (refusal.full) activity.full(state.tenant);
-      return sendError(req, res, refusal);
+      sendError(req, res, refusal);
+      // The edge checks only the access key ID, which anyone can copy; rclone, which checks the
+      // signature, never sees a refused request. So a refusal emails the owner only when signed.
+      if (refusal.full && signedByHolder) {
+        const tenant = state.tenant;
+        signedByHolder(id, { method: req.method, rawUrl: req.url, headers: req.headers })
+          .then((signed) => { if (signed) activity.full(tenant); }, (error) => console.error(`signature check failed: ${error.message}`));
+      }
+      return;
     }
     if ((inFlight.get(id) ?? 0) >= MAX_CONCURRENT_PER_KEY) return sendError(req, res, refuse(503, 'SlowDown', 'Too many concurrent requests for this access key.'));
     if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();

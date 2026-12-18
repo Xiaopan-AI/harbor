@@ -9,7 +9,9 @@ import { join } from 'node:path';
 import { ConfigError, loadConfig } from '../src/config.mjs';
 import { tokenEquals, unwrap, wrap } from '../src/crypto.mjs';
 import { accessKeyId, bodyCap, createEdge, decide, declaredLength, storesObject } from '../src/edge.mjs';
-import { createActivity, createKeyCache, createLedger } from '../src/keys.mjs';
+import { createActivity, createKeyCache, createLedger, createSignatureCheck } from '../src/keys.mjs';
+import { verifySigV4 } from '../src/sigv4.mjs';
+import { setImmediate as tick } from 'node:timers/promises';
 import { rcloneEnv, serveArgs } from '../src/rclone.mjs';
 
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048,
@@ -187,8 +189,9 @@ test('decide: only a refusal for lack of space is marked full', () => {
 });
 
 test('edge: reports a tenant full on a refused upload and stored on a successful one', async () => {
-  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end()); }, active({ remainingBytes: 10 }));
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end()); }, active({ remainingBytes: 10 }), { signedByHolder: async () => true });
   assert.equal((await fetch(`${e.url}/b/big`, { method: 'PUT', body: 'x'.repeat(20), headers: e.auth })).status, 403);
+  await tick();
   assert.deepEqual(e.marks.full, ['u_aaaaaaaaaaaaaaaa']);
   assert.equal((await fetch(`${e.url}/b/small`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
   assert.equal((await fetch(`${e.url}/b/small`, { method: 'DELETE', headers: e.auth })).status, 200);
@@ -196,6 +199,53 @@ test('edge: reports a tenant full on a refused upload and stored on a successful
   assert.equal((await fetch(`${e.url}/b/k?uploads`, { method: 'POST', headers: e.auth })).status, 200);
   assert.deepEqual(e.marks.stored, ['u_aaaaaaaaaaaaaaaa'], 'deletes and starting a multipart upload are not uploads');
   e.close();
+});
+
+test('edge: a refusal not signed by the key holder is not reported full', async () => {
+  const seen = [];
+  const e = await edgeWith(() => assert.fail('a refused upload must not reach rclone'), active({ remainingBytes: 10 }),
+    { signedByHolder: async (id, request) => { seen.push([id, request.method, request.rawUrl]); return false; } });
+  assert.equal((await fetch(`${e.url}/b/big?x=1`, { method: 'PUT', body: 'x'.repeat(20), headers: e.auth })).status, 403);
+  await tick();
+  assert.deepEqual(seen, [[ID, 'PUT', '/b/big?x=1']]);
+  assert.deepEqual(e.marks.full, []);
+  e.close();
+});
+
+const AWS_SECRET = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', AWS_NOW = Date.UTC(2013, 4, 24, 0, 1);
+const awsGet = (over = {}) => ({ method: 'GET', rawUrl: '/test.txt', headers: {
+  host: 'examplebucket.s3.amazonaws.com', range: 'bytes=0-9', 'x-amz-date': '20130524T000000Z',
+  'x-amz-content-sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+  authorization: 'AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request,SignedHeaders=host;range;x-amz-content-sha256;x-amz-date,Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41', ...over } });
+
+test('verifySigV4: accepts AWS\'s published examples', () => {
+  assert.equal(verifySigV4(awsGet(), AWS_SECRET, AWS_NOW), true);
+  assert.equal(verifySigV4({ method: 'PUT', rawUrl: '/test$file.text', headers: {
+    host: 'examplebucket.s3.amazonaws.com', date: 'Fri, 24 May 2013 00:00:00 GMT', 'x-amz-storage-class': 'REDUCED_REDUNDANCY',
+    'x-amz-content-sha256': '44ce7dd67c959e0d3524ffac1771dfbba87d2b6b4b4e99e42034a8b803f8b072', 'x-amz-date': '20130524T000000Z',
+    authorization: 'AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request,SignedHeaders=date;host;x-amz-content-sha256;x-amz-date;x-amz-storage-class,Signature=98ad721746da40c64f1a55b78f14c238d841ea1380cd77a1b5971af0ece108bd' } }, AWS_SECRET, AWS_NOW), true);
+  assert.equal(verifySigV4({ method: 'GET', headers: { host: 'examplebucket.s3.amazonaws.com' },
+    rawUrl: '/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404' }, AWS_SECRET, AWS_NOW), true);
+});
+
+test('verifySigV4: refuses a wrong secret, a changed request, a forged or stale signature', () => {
+  assert.equal(verifySigV4(awsGet(), 'not-the-secret', AWS_NOW), false);
+  assert.equal(verifySigV4({ ...awsGet(), rawUrl: '/other.txt' }, AWS_SECRET, AWS_NOW), false);
+  assert.equal(verifySigV4(awsGet({ range: 'bytes=0-99' }), AWS_SECRET, AWS_NOW), false);
+  assert.equal(verifySigV4(awsGet({ authorization: `AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=${'a'.repeat(64)}` }), AWS_SECRET, AWS_NOW), false);
+  assert.equal(verifySigV4(awsGet({ authorization: undefined }), AWS_SECRET, AWS_NOW), false);
+  assert.equal(verifySigV4(awsGet(), AWS_SECRET, AWS_NOW + 20 * 60 * 1000), false, 'more than 15 minutes old');
+});
+
+test('signature check: fetches the secret, and checks a key at most once per gap', async () => {
+  let t = AWS_NOW, lookups = 0;
+  const check = createSignatureCheck({ webUrl: 'http://web', token: 't', privateKey, now: () => t,
+    fetchImpl: async () => { lookups++; return { status: 200, json: async () => ({ wrappedSecret: wrap(publicKey, AWS_SECRET) }) }; } });
+  assert.equal(await check('AKIAIOSFODNN7EXAMPLE', awsGet()), true);
+  assert.equal(await check('AKIAIOSFODNN7EXAMPLE', awsGet()), false, 'checked again too soon');
+  t += 10_000;
+  assert.equal(await check('AKIAIOSFODNN7EXAMPLE', awsGet()), true);
+  assert.equal(lookups, 2);
 });
 
 test('edge: a multipart completion that fails inside a 200 is not an upload that worked', async () => {

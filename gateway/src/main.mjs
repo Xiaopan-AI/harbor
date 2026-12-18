@@ -4,7 +4,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { ConfigError, loadConfig } from './config.mjs';
-import { createActivity, createKeyCache } from './keys.mjs';
+import { createActivity, createKeyCache, createSignatureCheck } from './keys.mjs';
 import { createEdge } from './edge.mjs';
 import { createAdmin } from './admin.mjs';
 import { serveArgs, serveEnv } from './rclone.mjs';
@@ -33,7 +33,8 @@ if (command === 'version') {
   const rclone = spawn('rclone', serveArgs(config), { env: serveEnv(config), stdio: 'inherit' });
   const keys = createKeyCache({ webUrl: config.webUrl, token: config.internalToken });
   const activity = createActivity({ webUrl: config.webUrl, token: config.internalToken });
-  const edge = createEdge({ keys, activity, upstreamPort: config.rclonePort, tempDir: config.tempDir, minFreeBytes: config.minFreeBytes });
+  const signedByHolder = createSignatureCheck({ webUrl: config.webUrl, token: config.internalToken, privateKey: config.privateKey });
+  const edge = createEdge({ keys, activity, signedByHolder, upstreamPort: config.rclonePort, tempDir: config.tempDir, minFreeBytes: config.minFreeBytes });
   const admin = createAdmin({ config, keys });
   edge.listen(config.port, '0.0.0.0');
   admin.listen(config.adminPort, '0.0.0.0');
