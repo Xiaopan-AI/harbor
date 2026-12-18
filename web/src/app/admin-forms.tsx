@@ -1,8 +1,9 @@
 'use client';
-import { useActionState, useState } from 'react';
-import { createCouponAction, createInvitesAction, refundAction, saveEmailCopyAction, type AdminState } from './admin-actions';
+import { useActionState, useEffect, useState } from 'react';
+import { createCouponAction, createInvitesAction, inviteWaitlistAction, refundAction, saveEmailCopyAction, type AdminState } from './admin-actions';
 import { COPY_MAX, type EmailCopy, type EmailKind } from '@/lib/storage-emails';
 import { formatEuros } from '@/lib/plans';
+import type { WaitingSignup } from '@/lib/waitlist';
 
 const none: AdminState = {};
 const Message = ({ state }: { state: AdminState }) => (
@@ -118,5 +119,46 @@ export function EmailCopyEditor({ kind, copy, customized }: { kind: EmailKind; c
       </div>
       <Message state={state} />
     </form>
+  );
+}
+
+/** The waitlist, first in line first: tick people to invite, or invite the next N confirmed. */
+// `waiting` is the start of the queue, without people already invited; `open` counts the whole queue.
+export function WaitlistInviter({ waiting, open }: { waiting: WaitingSignup[]; open: number }) {
+  const [state, action, pending] = useActionState(inviteWaitlistAction, none);
+  const [ticked, setTicked] = useState<string[]>([]);
+  const toggle = (uuid: string, on: boolean) => setTicked((t) => (on ? [...t, uuid] : t.filter((u) => u !== uuid)));
+  useEffect(() => { if (state.done) setTicked([]); }, [state]); // invited people lose their tick box
+  return (
+    <div className="stack">
+      <form action={action} className="row" style={{ alignItems: 'flex-end' }}>
+        <input type="hidden" name="mode" value="next" />
+        <label htmlFor="waitlist-count">Invite the next
+          <input id="waitlist-count" name="count" type="number" min={1} max={50} defaultValue={Math.min(5, Math.max(1, open))} style={{ width: 80 }} />
+        </label>
+        <button className="btn primary" type="submit" disabled={pending || !open}>Invite in line order</button>
+        <span className="small muted">{open} confirmed and not invited yet</span>
+      </form>
+      <form action={action} className="stack">
+        <input type="hidden" name="mode" value="selected" />
+        <div className="table-wrap"><table style={{ minWidth: 560 }}>
+          <thead><tr><th scope="col"><span className="visually-hidden">Invite</span></th><th scope="col">Place</th><th scope="col">Email</th><th scope="col">Referred</th><th scope="col">Joined</th></tr></thead>
+          <tbody>{waiting.map((w) => {
+            const id = `wl-${w.uuid}`, can = w.verified;
+            return (
+              <tr key={w.uuid}>
+                <td>{can && <input id={id} type="checkbox" name="uuid" value={w.uuid} checked={ticked.includes(w.uuid)} onChange={(e) => toggle(w.uuid, e.target.checked)} aria-label={`Invite ${w.email}`} />}</td>
+                <td className="num">{w.place ?? '—'}</td>
+                <td><label htmlFor={can ? id : undefined} className="small">{w.email}</label>
+                  {!w.verified && <span className="small muted"> · email not confirmed</span>}</td>
+                <td className="num">{w.referred}</td>
+                <td className="muted small">{w.joinedAt ? w.joinedAt.slice(0, 10) : '—'}</td>
+              </tr>);
+          })}</tbody>
+        </table></div>
+        <div className="row"><button className="btn" type="submit" disabled={pending || !ticked.length}>Invite {ticked.length || ''} selected</button></div>
+      </form>
+      <Message state={state} />
+    </div>
   );
 }
