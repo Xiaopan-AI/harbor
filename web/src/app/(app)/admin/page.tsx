@@ -49,6 +49,8 @@ export default async function Admin() {
     const rows = await db().select({ email: schema.invites.email, createdAt: schema.invites.createdAt }).from(schema.invites).where(isNotNull(schema.invites.email));
     for (const r of rows) invited[r.email!] = day(r.createdAt);
   }
+  // People invited but not yet offboarded (getwaitlist was unreachable) are left out of the list.
+  const notInvited = queue.filter((w) => !invited[w.email]), stillListed = queue.length - notInvited.length;
   const usage = usageStats(groups);
   const all = usage[2];
   const client = stripe();
@@ -152,8 +154,12 @@ export default async function Admin() {
           <p className="small muted">People waiting on getwaitlist, first in line first. Inviting someone creates an invite code, emails it to them, and takes them off the waitlist so everyone behind moves up. Only people who confirmed their email can be invited.</p>
           {!emailEnabled() ? <p className="muted">Set RESEND_API_KEY to send invites.</p>
             : waitlistError ? <p className="error">getwaitlist could not be reached, so the waitlist is not shown.</p>
-            : queue.length ? <WaitlistInviter waiting={queue.slice(0, 300)} invited={invited} />
+            : notInvited.length ? <>
+                <WaitlistInviter waiting={notInvited.slice(0, 300)} open={notInvited.filter((w) => w.verified).length} />
+                {notInvited.length > 300 && <p className="small muted">Showing the first 300 of {notInvited.length} waiting.</p>}
+              </>
             : <p className="muted">Nobody is waiting.</p>}
+          {stillListed > 0 && <p className="small muted">{stillListed} invited {stillListed === 1 ? 'person is' : 'people are'} still on getwaitlist; they are taken off within a few minutes.</p>}
         </section>
       )}
 
