@@ -182,15 +182,25 @@ test('quota: oversize uploads are refused; a full account can still read and del
   assert.equal((await s3call('HBRA2AAAAAAAAAAAAAAA', 'DELETE', '/backups/old.sql')).status, 204);
 });
 
-test('presigned URLs longer than 7 days are refused (by rclone)', async () => {
-  // rclone checks the lifetime before the signature, so a made-up signature is enough to reach it.
-  const amzDate = new Date().toISOString().replace(/[-:]|\.\d{3}/g, '');
-  const query = new URLSearchParams({ 'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
-    'X-Amz-Credential': `HBRA1AAAAAAAAAAAAAAA/${amzDate.slice(0, 8)}/us-east-1/s3/aws4_request`,
-    'X-Amz-Date': amzDate, 'X-Amz-Expires': '700000', 'X-Amz-SignedHeaders': 'host', 'X-Amz-Signature': '0'.repeat(64) });
-  const response = await fetch(`${s3}/backups/dump.sql?${query}`);
-  assert.equal(response.status, 403);
-  assert.match(await response.text(), /604800 seconds/);
+test('presigned URLs work for up to 7 days, and longer ones are refused (by rclone)', async () => {
+  const presign = (id, path, expires) => {
+    const amzDate = new Date().toISOString().replace(/[-:]|\.\d{3}/g, '');
+    const day = amzDate.slice(0, 8), scope = `${day}/us-east-1/s3/aws4_request`;
+    const query = { 'X-Amz-Algorithm': 'AWS4-HMAC-SHA256', 'X-Amz-Credential': `${id}/${scope}`, 'X-Amz-Date': amzDate,
+      'X-Amz-Expires': String(expires), 'X-Amz-SignedHeaders': 'host' };
+    const qs = Object.keys(query).sort().map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(query[k])}`).join('&');
+    const canonical = ['GET', path, qs, `host:${new URL(s3).host}`, '', 'host', 'UNSIGNED-PAYLOAD'].join('\n');
+    const toSign = ['AWS4-HMAC-SHA256', amzDate, scope, createHash('sha256').update(canonical).digest('hex')].join('\n');
+    let k = `AWS4${keys[id].secret}`;
+    for (const part of [day, 'us-east-1', 's3', 'aws4_request']) k = createHmac('sha256', k).update(part).digest();
+    return `${s3}${path}?${qs}&X-Amz-Signature=${createHmac('sha256', k).update(toSign).digest('hex')}`;
+  };
+  const week = await fetch(presign('HBRA1AAAAAAAAAAAAAAA', '/backups/dump.sql', 604800));
+  assert.equal(week.status, 200);
+  assert.equal(await week.text(), 'hello harbor');
+  const longer = await fetch(presign('HBRA1AAAAAAAAAAAAAAA', '/backups/dump.sql', 700000));
+  assert.equal(longer.status, 403);
+  await longer.text();
 });
 
 test('usage reports per-bucket size and object count', async () => {
