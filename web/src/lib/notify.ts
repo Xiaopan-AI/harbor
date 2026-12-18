@@ -103,30 +103,27 @@ export async function retryStorageEmails() {
   }
 }
 
-/** Claims a notice, then sends it; if sending fails the claim is undone, for the next run to retry. */
-async function claimAndSend(claim: () => Promise<boolean>, undo: () => Promise<unknown>, email: Email, key: string) {
-  if (!(await claim())) return false;
-  try { await send(email, key); return true; } catch (error) { await undo(); throw error; }
-}
-
-/** From the scheduler: one email per active access key that expires within EXPIRY_NOTICE_MS. */
+/**
+ * From the scheduler: one email per active access key that expires within EXPIRY_NOTICE_MS. Keys
+ * now due are claimed first; then every claimed key not sent yet is sent, so one whose send failed
+ * or was cut short by a restart goes out on a later run, under the same idempotency key.
+ */
 export async function warnExpiringKeys() {
   if (!emailEnabled()) return 0;
   const keys = schema.accessKeys, users = schema.users, now = new Date();
-  const due = await db().select({ id: keys.id, label: keys.label, expiresAt: keys.expiresAt, email: users.email })
-    .from(keys).innerJoin(users, eq(keys.userId, users.id))
-    .where(and(isNull(keys.revokedAt), isNull(keys.expiryWarnedAt), gt(keys.expiresAt, now),
-      lte(keys.expiresAt, new Date(now.getTime() + EXPIRY_NOTICE_MS)), isNotNull(users.email)));
+  await db().update(keys).set({ expiryWarnedAt: now, expiryPending: true })
+    .where(and(isNull(keys.revokedAt), isNull(keys.expiryWarnedAt), gt(keys.expiresAt, now), lte(keys.expiresAt, new Date(now.getTime() + EXPIRY_NOTICE_MS))));
+  const pending = await db().select({ id: keys.id, label: keys.label, expiresAt: keys.expiresAt, revokedAt: keys.revokedAt, email: users.email })
+    .from(keys).innerJoin(users, eq(keys.userId, users.id)).where(eq(keys.expiryPending, true));
   let sent = 0;
-  for (const k of due) {
-    const mine = eq(keys.id, k.id), at = new Date();
+  for (const k of pending) {
+    const done = () => db().update(keys).set({ expiryPending: false }).where(eq(keys.id, k.id));
+    // Revoked, already expired or no address since it was claimed: the email no longer applies.
+    if (k.revokedAt || !k.expiresAt || k.expiresAt <= now || !k.email) { await done(); continue; }
     try {
-      if (await claimAndSend(
-        async () => (await db().update(keys).set({ expiryWarnedAt: at }).where(and(mine, isNull(keys.expiryWarnedAt))).returning({ id: keys.id })).length > 0,
-        () => db().update(keys).set({ expiryWarnedAt: null }).where(and(mine, eq(keys.expiryWarnedAt, at))),
-        await compose(k.email!, { kind: 'key_expiry', label: k.label, id: k.id, expiresAt: k.expiresAt! }),
-        `key-expiry/${k.id}`, // one per key, so a retry after a timeout is not sent twice
-      )) sent++;
+      await send(await compose(k.email, { kind: 'key_expiry', label: k.label, id: k.id, expiresAt: k.expiresAt }), `key-expiry/${k.id}`);
+      await done();
+      sent++;
     } catch (error) { console.error(error); }
   }
   return sent;

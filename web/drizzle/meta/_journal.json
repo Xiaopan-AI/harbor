@@ -43,6 +43,13 @@
       "when": 1797562869479,
       "tag": "0005_storage_email_pending",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797563690342,
+      "tag": "0006_key_expiry_pending",
+      "breakpoints": true
     }
   ]
 }

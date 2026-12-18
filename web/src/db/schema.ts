@@ -95,7 +95,10 @@ export const accessKeys = pgTable('access_keys', {
   readOnly: boolean('read_only').notNull().default(false),
   expiresAt: at('expires_at'),
   lastUsedAt: at('last_used_at'),
-  expiryWarnedAt: at('expiry_warned_at'), // the "expires in 7 days" email went out
+  // The "expires soon" email: claimed at expiryWarnedAt, pending until Resend takes it. The scheduler
+  // sends pending ones again, so a failure or a restart mid-send does not lose it.
+  expiryWarnedAt: at('expiry_warned_at'),
+  expiryPending: boolean('expiry_pending').notNull().default(false),
   revokedAt: at('revoked_at'),
   createdAt: at('created_at').notNull().defaultNow(),
 }, (t) => [index('access_keys_user_idx').on(t.userId)]);
