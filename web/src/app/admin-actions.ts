@@ -4,6 +4,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, schema } from '@/db';
 import { newInviteCode } from '@/lib/ids';
+import { forgetWaitlistCount } from '@/lib/admin-counts';
 import { audit } from '@/lib/internal';
 import { emailEnabled, inviteFromWaitlist, waitlistAdmin } from '@/lib/notify';
 import { planTotal } from '@/lib/plans';
@@ -153,6 +154,7 @@ export async function inviteWaitlistAction(_: AdminState, form: FormData): Promi
   }
   if (!chosen.length) return { error: 'Nobody to invite: they may have been invited already, or not confirmed their email yet.' };
   const { invited, failed } = await inviteFromWaitlist(chosen);
+  forgetWaitlistCount();
   await audit(admin.id, 'admin.invite_waitlist', { invited, failed });
   revalidatePath('/admin');
   const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
