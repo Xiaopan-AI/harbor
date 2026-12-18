@@ -18,7 +18,11 @@ export async function sendEmail(
     body: JSON.stringify({ from, to: [email.to], subject: email.subject, text: email.text, html: email.html }),
     signal: AbortSignal.timeout(10_000),
   });
-  // 409: Resend already has a request with this key (sent, or being sent), so this one is a repeat.
-  if (res.status === 409) return;
-  if (!res.ok) throw new Error(`Resend send failed: ${res.status} ${(await res.text()).slice(0, 200)}`);
+  if (res.ok) return;
+  const detail = (await res.text()).slice(0, 300);
+  // 409 invalid_idempotent_request: Resend already took this key, for a request whose figures have
+  // changed since, so the email went out. A 409 for a request with this key still in progress, or
+  // any other failure, is an error: the caller keeps the email and tries again later.
+  if (res.status === 409 && /"name"\s*:\s*"invalid_idempotent_request"/.test(detail)) return;
+  throw new Error(`Resend send failed: ${res.status} ${detail}`);
 }

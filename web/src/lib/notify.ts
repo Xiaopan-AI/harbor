@@ -66,7 +66,10 @@ export async function checkUsageWarning(userId: string) {
  */
 export async function recordUploadOutcomes(stored: string[], full: string[]) {
   const users = schema.users;
-  if (stored.length) await db().update(users).set({ fullArmed: true, fullPending: false }).where(and(inArray(users.tenant, stored), eq(users.fullArmed, false)));
+  // A tenant refused again after the upload that worked keeps an email not sent yet: it still applies.
+  const recovered = stored.filter((t) => !full.includes(t)), refusedAgain = stored.filter((t) => full.includes(t));
+  if (recovered.length) await db().update(users).set({ fullArmed: true, fullPending: false }).where(and(inArray(users.tenant, recovered), eq(users.fullArmed, false)));
+  if (refusedAgain.length) await db().update(users).set({ fullArmed: true }).where(and(inArray(users.tenant, refusedAgain), eq(users.fullArmed, false)));
   if (!emailEnabled()) return;
   for (const tenant of full) {
     const now = new Date();

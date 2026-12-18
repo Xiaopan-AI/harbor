@@ -61,9 +61,12 @@ test('sendEmail: posts to Resend with the key, sender and an idempotency key', a
   assert.equal(headers.authorization, 'Bearer re_test');
   assert.equal(headers['idempotency-key'], 'k1');
   assert.deepEqual(JSON.parse(String(seen!.init.body)), { from: 'harbr.one <noreply@harbr.one>', to: ['a@example.com'], subject: 'S', text: 'T', html: '<p>H</p>' });
-  // 409: Resend already took a request with this key, so the email went out: not an error.
-  const repeat = (async () => new Response('{}', { status: 409 })) as typeof fetch;
-  await sendEmail({ apiKey: 're_test', from: 'x' }, { to: 'a', subject: 'S', text: 'T', html: 'H' }, 'k1', repeat);
+  const conflict = (name: string) => (async () => new Response(JSON.stringify({ statusCode: 409, name, message: 'm' }), { status: 409 })) as typeof fetch;
+  const msg = { to: 'a', subject: 'S', text: 'T', html: 'H' };
+  // The key was already used, with other figures: the email went out, so this is not an error.
+  await sendEmail({ apiKey: 're_test', from: 'x' }, msg, 'k1', conflict('invalid_idempotent_request'));
+  // A request with this key is still in progress: it may yet fail, so try again later.
+  await assert.rejects(sendEmail({ apiKey: 're_test', from: 'x' }, msg, 'k1', conflict('concurrent_idempotent_requests')), /409/);
   const failing = (async () => new Response('bad', { status: 422 })) as typeof fetch;
   await assert.rejects(sendEmail({ apiKey: 're_test', from: 'x' }, { to: 'a', subject: 'S', text: 'T', html: 'H' }, 'k2', failing), /422/);
 });
