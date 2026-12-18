@@ -1,6 +1,6 @@
 'use client';
 import { useActionState, useEffect, useRef, useState } from 'react';
-import { createBucketAction, createKey, deleteBucketAction, redeemInvite, type FormState } from './actions';
+import { createBucketAction, createKey, deleteBucketAction, joinWaitlistAction, redeemInvite, type FormState, type WaitlistState } from './actions';
 import { editInviteCode } from '@/lib/invite-code';
 import { showNewKey } from '@/lib/new-key';
 
@@ -42,6 +42,44 @@ function CopyButton({ value }: { value: string }) {
     <button type="button" className="btn" onClick={() => navigator.clipboard.writeText(value).then(() => setCopied(true), () => {})}>
       {copied ? 'Copied' : 'Copy'}
     </button>
+  );
+}
+
+/** The landing page's waitlist band. `refId` is the ?ref_id= of whoever shared the link, if any. */
+export function WaitlistForm({ refId }: { refId?: string }) {
+  const [state, action, pending] = useActionState(joinWaitlistAction, {} as WaitlistState);
+  const [closed, setClosed] = useState<WaitlistState['joined']>();
+  const joined = state.joined !== closed ? state.joined : undefined;
+  if (joined) {
+    return (
+      <div className="waitlist-joined stack" role="status">
+        {joined.verified
+          ? <p><strong>{joined.place ? `You're #${joined.place.toLocaleString('en')} in line.` : "You're on the list."}</strong> We'll email {joined.email} an invite code when a spot opens.</p>
+          : <p><strong>Check your inbox.</strong> We sent a link to {joined.email}. Click it to confirm your email and get your place in line.</p>}
+        {joined.referralLink && (
+          <div className="stack" style={{ gap: 8 }}>
+            <p className="small">Each friend who joins with your link moves you up the line.</p>
+            <div className="row" style={{ gap: 8 }}><span className="secret mono">{joined.referralLink}</span><CopyButton value={joined.referralLink} /></div>
+          </div>
+        )}
+        <button type="button" className="linkish" style={{ alignSelf: 'flex-start' }} onClick={() => setClosed(joined)}>Use another email</button>
+      </div>
+    );
+  }
+  return (
+    <form action={action} className="stack" style={{ gap: 8 }}>
+      <div className="row" style={{ gap: 8 }}>
+        <label htmlFor="waitlist-email" className="visually-hidden">Email</label>
+        <input id="waitlist-email" name="email" type="email" placeholder="you@example.com" autoComplete="email" required
+          defaultValue={state.email} style={{ flex: '1 1 220px' }} />
+        <button className="btn dark" type="submit" disabled={pending}>{pending ? 'Joining…' : 'Join the waitlist'}</button>
+      </div>
+      {/* Hidden from people and screen readers; bots that fill in every field give themselves away. */}
+      <div aria-hidden="true" className="hp"><label>Leave this empty<input name="hp_field" type="text" tabIndex={-1} autoComplete="off" /></label></div>
+      {refId && <input type="hidden" name="ref" value={refId} />}
+      {state.error && <p className="error" role="alert">{state.error}</p>}
+      <p className="small">Joined already? Enter your email again to see your place in line.</p>
+    </form>
   );
 }
 

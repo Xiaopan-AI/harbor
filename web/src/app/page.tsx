@@ -2,10 +2,12 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { signInAction } from './actions';
+import { WaitlistForm } from './forms';
 import { JsonLd, SiteFooter, SiteHeader } from './site';
 import { currentUser } from '@/lib/session';
 import { env } from '@/lib/env';
 import { absolute, SITE_DESCRIPTION, SITE_NAME } from '@/lib/site';
+import { refId } from '@/lib/waitlist';
 
 const TITLE = 'Simple S3 backup storage for Coolify and Dokploy';
 
@@ -24,8 +26,9 @@ const FAQ = [
   { q: 'What is harbr.one not for?', a: 'It is made for backups only: it does not host websites or public files. It keeps one copy and cannot lock backups against deletion, so keep a second copy of anything irreplaceable.' },
 ];
 
-export default async function Landing() {
+export default async function Landing({ searchParams }: { searchParams: Promise<{ ref_id?: string | string[] }> }) {
   if (await currentUser()) redirect('/dashboard');
+  const waitlist = env().WAITLIST_ID !== undefined;
   return (
     <div className="site">
       <SiteHeader />
@@ -47,6 +50,15 @@ region     us-east-1
 bucket     my-bucket
 secret     shown once, then gone`}</div>
         </section>
+        {waitlist && (
+          <section id="waitlist" className="waitlist" aria-labelledby="waitlist-heading">
+            <div className="stack" style={{ gap: 6 }}>
+              <h2 id="waitlist-heading">No invite yet? Get on the waitlist.</h2>
+              <p>Leave your email and we'll send you an invite code as soon as a spot opens.</p>
+            </div>
+            <WaitlistForm refId={refId((await searchParams).ref_id)} />
+          </section>
+        )}
         <section className="features" aria-label="What you get">
           <div className="stack" style={{ gap: 8 }}><h2>Set up and forget</h2><p className="muted">Paste an address and a key into your backup settings. That is all.</p></div>
           <div className="stack" style={{ gap: 8 }}><h2>Encrypted at rest</h2><p className="muted">Your files and their names are encrypted with keys only your account uses.</p></div>

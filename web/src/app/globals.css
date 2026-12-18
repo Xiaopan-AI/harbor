@@ -108,6 +108,13 @@ dialog::backdrop { background: rgb(16 22 28 / 0.45); }
 .hero h1 { font-size: clamp(36px, 6vw, 52px); line-height: 1.05; letter-spacing: -0.03em; }
 .terminal { border-radius: var(--radius); background: var(--ink); color: #E8EAE4; padding: 24px; font-size: 14px; line-height: 1.9; overflow-wrap: anywhere; white-space: pre-wrap; }
 .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 32px; border-top: 1px solid var(--line); padding-top: 40px; }
+/* Waitlist band under the hero: tinted, heading beside the form, stacking on phones. */
+.waitlist { display: flex; flex-wrap: wrap; gap: 24px 48px; align-items: center; padding: 32px; border-radius: var(--radius); background: var(--tint); color: var(--tint-ink); }
+.waitlist > * { flex: 1 1 380px; min-width: 0; }
+.waitlist h2 { font-size: 24px; letter-spacing: -0.01em; color: var(--ink); }
+.waitlist strong { color: var(--ink); font-weight: 600; }
+/* The bot trap: off screen, not display: none, which some bots skip. */
+.hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 .narrow { max-width: 440px; margin: 0 auto; padding: 72px 20px; }
 /* Heading in the first third, questions in one column beside it: lines up with the three feature columns above. */
 .faq { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 24px 32px; border-top: 1px solid var(--line); padding-top: 40px; }
@@ -163,6 +170,7 @@ dialog::backdrop { background: rgb(16 22 28 / 0.45); }
 
 @media (max-width: 640px) {
   .site-header, .landing, .resources, .article-wrap { padding-left: 20px; padding-right: 20px; }
+  .waitlist { padding: 24px 20px; }
   .site-footer { width: calc(100% - 40px); }
   .prose { font-size: 16px; }
   .faq { grid-template-columns: minmax(0, 1fr); }

@@ -21,6 +21,8 @@ const schema = z.object({
   STRIPE_WEBHOOK_SECRET: z.string().startsWith('whsec_').optional(),
   STRIPE_PRICE_ID: z.string().startsWith('price_').optional(),
   STRIPE_PORTAL_CONFIGURATION: z.string().startsWith('bpc_').optional(),
+  // getwaitlist.com waitlist shown on the landing page when set; unset or empty hides it.
+  WAITLIST_ID: z.string().trim().regex(/^\d*$/).transform((s) => (s ? Number(s) : undefined)).optional(),
   // The signed-in account with this verified email address sees the admin panel.
   SUPERADMIN_ACCOUNT: z.email().optional(),
 }).refine((e) => !e.STRIPE_SECRET_KEY || (e.STRIPE_WEBHOOK_SECRET && e.STRIPE_PRICE_ID), {
