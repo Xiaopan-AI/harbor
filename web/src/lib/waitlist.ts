@@ -7,7 +7,7 @@ export type WaitlistSignup = {
   email: string;
   /** False until the person clicks the link getwaitlist emails them. */
   verified: boolean;
-  /** Place in line (getwaitlist's `priority`); each friend who joins with the referral link moves it up. */
+  /** Place in line, from 1; null until the email is confirmed. Each friend who joins with the referral link moves it up. */
   place: number | null;
   /** This site's address with the person's ?ref_id=, for them to share. */
   referralLink: string | null;
@@ -47,7 +47,8 @@ export async function joinWaitlist(
   return {
     email: signup.email,
     verified: signup.verified ?? false,
-    place: signup.priority ?? null,
+    // getwaitlist's priority counts the signups ahead, from 0, so the first in line is place 1.
+    place: typeof signup.priority === 'number' ? signup.priority + 1 : null,
     referralLink: signup.referral_token ? `${siteUrl}/?ref_id=${signup.referral_token}` : null,
   };
 }

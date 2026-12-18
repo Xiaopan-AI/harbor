@@ -54,7 +54,7 @@ export function WaitlistForm({ refId }: { refId?: string }) {
     return (
       <div className="waitlist-joined stack" role="status">
         {joined.verified
-          ? <p><strong>{joined.place ? `You're #${joined.place.toLocaleString('en')} in line.` : "You're on the list."}</strong> We'll email {joined.email} an invite code when a spot opens.</p>
+          ? <p><strong>{joined.place !== null ? `You're #${joined.place.toLocaleString('en')} in line.` : "You're on the list."}</strong> We'll email {joined.email} an invite code when a spot opens.</p>
           : <p><strong>Check your inbox.</strong> We sent a link to {joined.email}. Click it to confirm your email and get your place in line.</p>}
         {joined.referralLink && (
           <div className="stack" style={{ gap: 8 }}>

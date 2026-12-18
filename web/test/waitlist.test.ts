@@ -24,7 +24,7 @@ test('joinWaitlist: sends the waitlist, email and the referrer\'s page address',
   const signup = await joinWaitlist({ waitlistId: 12345, email: 'a@example.com', ref: 'FRIEND1', siteUrl: SITE }, fetcher);
   assert.equal(calls[0].url, WAITLIST_SIGNUP_URL);
   assert.deepEqual(calls[0].body, { waitlist_id: 12345, email: 'a@example.com', referral_link: 'https://harbr.one/?ref_id=FRIEND1' });
-  assert.deepEqual(signup, { email: 'a@example.com', verified: false, place: 482, referralLink: 'https://harbr.one/?ref_id=MYTOKEN1' });
+  assert.deepEqual(signup, { email: 'a@example.com', verified: false, place: 483, referralLink: 'https://harbr.one/?ref_id=MYTOKEN1' });
 });
 
 test('joinWaitlist: without a referrer the page is the home page; missing fields become null', async () => {
@@ -32,6 +32,11 @@ test('joinWaitlist: without a referrer the page is the home page; missing fields
   const signup = await joinWaitlist({ waitlistId: 1, email: 'a@example.com', siteUrl: SITE }, fetcher);
   assert.equal(calls[0].body.referral_link, 'https://harbr.one/');
   assert.deepEqual(signup, { email: 'a@example.com', verified: false, place: null, referralLink: null });
+});
+
+test('joinWaitlist: priority counts the people ahead, so the first in line is place 1', async () => {
+  const { fetcher } = fakeFetch(200, { email: 'a@example.com', verified: true, priority: 0 });
+  assert.equal((await joinWaitlist({ waitlistId: 1, email: 'a@example.com', siteUrl: SITE }, fetcher)).place, 1);
 });
 
 test('joinWaitlist: an error from getwaitlist is thrown, not shown as a signup', async () => {
