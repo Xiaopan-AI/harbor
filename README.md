@@ -78,7 +78,7 @@ S3 client ─► s3.harbr.one ─► gateway: edge proxy ─► rclone serve s3 
 | Part | What it does |
 | --- | --- |
 | [`web/`](web/) | Next.js dashboard, landing and comparison pages, billing, and an internal API: accounts, invites, keys, buckets, usage. S3 secrets and per-account encryption passwords are stored only wrapped (RSA-OAEP) to the gateway's public key, so a copy of the database reveals none of them. |
-| [`gateway/`](gateway/) | One container with rclone and a small Node process. A deny-only edge proxy enforces revocation, read-only keys, quotas, size limits and link expiry; rclone verifies every signature; an auth proxy unwraps a key and points rclone at that account's encrypted folder. |
+| [`gateway/`](gateway/) | One container with rclone and a small Node process. A deny-only edge proxy enforces revocation, read-only keys, quotas, size limits and link expiry; rclone verifies every signature it serves (the edge checks one itself only before reporting a refused upload as "storage full"); an auth proxy unwraps a key and points rclone at that account's encrypted folder. |
 | Postgres | Users, invites, keys, usage, subscriptions and an audit log. |
 
 Each account lives in a random folder (`u_…`) under one root folder in the storage account, and bucket and object names inside it are encrypted. The code and environment variables still use the project's working name, Harbor (`HARBOR_*`).
