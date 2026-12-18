@@ -3,12 +3,10 @@ import { useActionState, useEffect, useState } from 'react';
 import { createCouponAction, createInvitesAction, inviteWaitlistAction, refundAction, saveEmailCopyAction, type AdminState } from './admin-actions';
 import { COPY_MAX, type EmailCopy, type EmailKind } from '@/lib/storage-emails';
 import { formatEuros } from '@/lib/plans';
+import { Message } from './forms';
 import type { WaitingSignup } from '@/lib/waitlist';
 
 const none: AdminState = {};
-const Message = ({ state }: { state: AdminState }) => (
-  <>{state.error && <p className="error" role="alert">{state.error}</p>}{state.done && <p className="small" role="status">{state.done}</p>}</>
-);
 
 export function RefundForm({ userId }: { userId: string }) {
   const [state, action, pending] = useActionState(refundAction, none);

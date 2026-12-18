@@ -20,7 +20,6 @@ export const HARBOR = {
   access: 'Invite only for now',
 } as const;
 
-export const harborPrice = () => HARBOR.price;
 
 /** Monthly price in euros before VAT for storing `gb` gigabytes: the 500 GB plan, then 250 GB steps. */
 export const harborMonthly = (gb: number) => formatEuros(monthlyCents(Math.max(MIN_PAID_BLOCKS, Math.ceil(gb / 250))));

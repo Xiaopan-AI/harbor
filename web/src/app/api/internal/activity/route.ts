@@ -1,4 +1,4 @@
-import { eq, inArray } from 'drizzle-orm';
+import { inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, schema } from '@/db';
 import { isInternal } from '@/lib/internal';
@@ -13,8 +13,10 @@ export async function POST(request: Request) {
   if (!isInternal(request)) return new Response(null, { status: 401 });
   const body = Body.safeParse(await request.json().catch(() => null));
   if (!body.success) return new Response(null, { status: 400 });
-  for (const [id, when] of Object.entries(body.data.keys)) {
-    await db().update(schema.accessKeys).set({ lastUsedAt: new Date(when) }).where(eq(schema.accessKeys.id, id));
+  const used = Object.entries(body.data.keys);
+  if (used.length) {
+    const rows = sql.join(used.map(([id, when]) => sql`(${id}, ${new Date(when).toISOString()}::timestamptz)`), sql`, `);
+    await db().execute(sql`update access_keys set last_used_at = v.t from (values ${rows}) as v(id, t) where access_keys.id = v.id`);
   }
   if (body.data.tenants.length) {
     await db().update(schema.users).set({ usageDirty: true }).where(inArray(schema.users.tenant, body.data.tenants));

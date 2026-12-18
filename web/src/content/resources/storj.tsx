@@ -1,5 +1,5 @@
 import type { Article } from './types';
-import { HARBOR, harborPrice } from './harbor';
+import { HARBOR } from './harbor';
 
 export const storj: Article = {
   slug: 'harbr-one-vs-storj',
@@ -10,7 +10,7 @@ export const storj: Article = {
   updated: '2026-12-16',
   checked: '2026-12-16',
   rows: [
-    { label: 'Price', harbor: harborPrice(), them: '$7 per TB a month, plus $7 per TB downloaded' },
+    { label: 'Price', harbor: HARBOR.price, them: '$7 per TB a month, plus $7 per TB downloaded' },
     { label: 'Free to start', harbor: HARBOR.free, them: '30-day free trial, no card' },
     { label: 'Minimum charge', harbor: 'None', them: '$5 a month' },
     { label: 'Deleting a backup early', harbor: 'Free', them: 'Billed as if kept 30 days' },

@@ -44,6 +44,8 @@ export function createLedger(epoch = randomUUID()) {
       upload.at = now;
       t.uploads.set(uploadKey, upload);
     },
+    // Any request on an upload (listing its parts, say) keeps rclone from expiring it.
+    touchUpload(tenant, uploadKey) { const upload = tenants.get(tenant)?.uploads.get(uploadKey); if (upload) upload.at = Date.now(); },
     // completed: the object is now in storage and its bytes become an ordinary charge.
     finishUpload(tenant, uploadKey, completed) {
       const t = tenants.get(tenant), upload = t?.uploads.get(uploadKey);

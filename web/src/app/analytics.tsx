@@ -26,7 +26,7 @@ export function Analytics({ id }: { id?: string }) {
   return (
     <>
       <Script id="gtm-init" strategy="afterInteractive">
-        {"window.dataLayer = window.dataLayer || []; function gtag(){dataLayer.push(arguments);} gtag('js', new Date());"}
+        {"window.dataLayer = window.dataLayer || []; dataLayer.push({ 'gtm.start': Date.now(), event: 'gtm.js' });"}
       </Script>
       <Script id="gtm" strategy="afterInteractive" src={`https://www.googletagmanager.com/gtm.js?id=${id}`} />
     </>

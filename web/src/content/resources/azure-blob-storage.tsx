@@ -1,5 +1,5 @@
 import type { Article } from './types';
-import { HARBOR, harborPrice } from './harbor';
+import { HARBOR } from './harbor';
 
 export const azureBlobStorage: Article = {
   slug: 'harbr-one-vs-azure-blob-storage',
@@ -11,7 +11,7 @@ export const azureBlobStorage: Article = {
   checked: '2026-12-16',
   rows: [
     { label: 'Works with S3 backup tools', harbor: 'Yes, it is S3', them: 'No; needs a gateway you run yourself' },
-    { label: 'Price', harbor: harborPrice(), them: '$0.0208 per GB a month, plus operations and downloads' },
+    { label: 'Price', harbor: HARBOR.price, them: '$0.0208 per GB a month, plus operations and downloads' },
     { label: 'Free to start', harbor: HARBOR.free, them: '$200 credit for 30 days; card and phone number required' },
     { label: 'Restoring your backups', harbor: 'Free', them: 'First 100 GB a month free, then $0.087 per GB' },
     { label: 'Spending cap', harbor: 'Built in: when your space is full, uploads stop and the bill stays the same', them: 'Only on free and credit-based subscriptions' },

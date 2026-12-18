@@ -13,8 +13,6 @@ export const users = pgTable('users', {
   wrappedPassword: text('wrapped_password'),
   wrappedPassword2: text('wrapped_password2'),
   blocks: integer('blocks').notNull().default(0),
-  suspendedAt: at('suspended_at'),
-  readOnlySince: at('read_only_since'),
   usedBytes: bigint('used_bytes', { mode: 'number' }).notNull().default(0),
   buckets: jsonb('buckets').$type<BucketUsage[]>().notNull().default([]),
   usageMeasuredAt: at('usage_measured_at'),

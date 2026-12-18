@@ -2,7 +2,8 @@
 // Harbor gateway: starts rclone's S3 server on loopback, the public edge in front of it,
 // and the private admin listener for the web app.
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync } from 'node:fs';
+import path from 'node:path';
 import { ConfigError, loadConfig } from './config.mjs';
 import { createActivity, createKeyCache, createSignatureCheck } from './keys.mjs';
 import { createEdge } from './edge.mjs';
@@ -26,6 +27,9 @@ if (command === 'version') {
     config = loadConfig();
     if (spawnSync('rclone', ['version'], { stdio: 'ignore' }).status !== 0) throw new ConfigError('rclone is not installed or not on PATH');
     for (const dir of [config.tempDir, config.cacheDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // Multipart spool files left by a killed rclone are never picked up again: start empty. Only
+    // the contents go, as the directory itself may be a mount point.
+    for (const entry of readdirSync(config.tempDir)) rmSync(path.join(config.tempDir, entry), { recursive: true, force: true });
   } catch (error) {
     console.error(error instanceof ConfigError ? `Harbor configuration error: ${error.message}` : 'Harbor startup failed: check volume paths and permissions');
     process.exit(2);
@@ -53,7 +57,8 @@ if (command === 'version') {
   };
   process.on('SIGTERM', () => stop('SIGTERM'));
   process.on('SIGINT', () => stop('SIGINT'));
-  rclone.on('exit', (code) => process.exit(stopping ? 0 : (code ?? 1)));
+  // Send the last activity first, or tenants that wrote just before a crash are not re-measured.
+  rclone.on('exit', (code) => activity.stop().finally(() => process.exit(stopping ? 0 : (code ?? 1))));
 } else {
   console.error('Usage: node src/main.mjs [serve|healthcheck|version]');
   process.exit(2);

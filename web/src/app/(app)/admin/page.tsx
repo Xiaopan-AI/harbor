@@ -1,11 +1,11 @@
 import type { Metadata } from 'next';
-import { count, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { count, desc, eq, ilike, isNotNull, isNull, sql } from 'drizzle-orm';
 import type Stripe from 'stripe';
 import { db, schema } from '@/db';
 import { decideRequestAction, deactivateCodeAction } from '../../admin-actions';
 import { CouponMaker, EmailCopyEditor, InviteMaker, RefundForm, WaitlistInviter } from '../../admin-forms';
-import { formatEuros } from '@/lib/plans';
-import { formatBytes, quotaBytes } from '@/lib/quota';
+import { formatEuros, maxBlocksFor } from '@/lib/plans';
+import { day, formatBytes, quotaBytes } from '@/lib/quota';
 import { emailEnabled, waitlistAdmin } from '@/lib/notify';
 import { listWaitlist, type WaitingSignup } from '@/lib/waitlist';
 import { requireAdmin } from '@/lib/session';
@@ -15,7 +15,6 @@ import { stripe } from '@/lib/stripe';
 
 export const metadata: Metadata = { title: 'Admin', robots: { index: false, follow: false } };
 
-const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : '—');
 const TB = (blocks: number) => formatBytes(quotaBytes(blocks));
 
 function describe(code: Stripe.PromotionCode) {
@@ -26,14 +25,19 @@ function describe(code: Stripe.PromotionCode) {
   return `${off}, ${span}`;
 }
 
-export default async function Admin() {
+const CUSTOMERS_SHOWN = 200;
+
+export default async function Admin({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
   await requireAdmin();
+  const q = (await searchParams).q?.trim() ?? '';
   const u = schema.users, r = schema.capacityRequests;
   const paying = sql<boolean>`${u.blocks} > 0`;
   const [requests, customers, invites, groups, [{ waiting }], templates] = await Promise.all([
     db().select({ id: r.id, blocks: r.blocks, note: r.note, createdAt: r.createdAt, email: u.email, current: u.subscribedBlocks })
       .from(r).innerJoin(u, eq(u.id, r.userId)).where(eq(r.status, 'pending')).orderBy(r.createdAt),
-    db().select().from(u).orderBy(desc(u.createdAt)).limit(200),
+    // Newest first; a search by email reaches older accounts (% and _ are matched literally).
+    db().select().from(u).where(q ? ilike(u.email, `%${q.replace(/[\\%_]/g, '\\$&')}%`) : undefined)
+      .orderBy(desc(u.createdAt)).limit(CUSTOMERS_SHOWN),
     db().select().from(schema.invites).orderBy(desc(schema.invites.createdAt)).limit(20),
     db().select({ paying, accounts: count(), usedBytes: sql<number>`coalesce(sum(${u.usedBytes}), 0)::float8`, blocks: sql<number>`coalesce(sum(${u.blocks}), 0)::int` })
       .from(u).where(isNotNull(u.tenant)).groupBy(paying),
@@ -104,7 +108,13 @@ export default async function Admin() {
 
       <section className="panel stack" aria-label="Customers">
         <h2>Customers</h2>
-        {customers.length === 0 ? <p className="muted">No accounts yet.</p> : (
+        <form className="row" role="search" style={{ gap: 8 }}>
+          <label htmlFor="customer-search" className="visually-hidden">Search by email</label>
+          <input id="customer-search" name="q" type="search" defaultValue={q} placeholder="Search by email" style={{ flex: 1 }} />
+          <button type="submit" className="btn">Search</button>
+        </form>
+        {customers.length === CUSTOMERS_SHOWN && <p className="small muted">Showing the newest {CUSTOMERS_SHOWN}. Search by email to find others.</p>}
+        {customers.length === 0 ? <p className="muted">{q ? 'No account matches.' : 'No accounts yet.'}</p> : (
           <div className="rows">{customers.map((c) => (
             <details key={c.id}>
               <summary className="row between" style={{ cursor: 'pointer' }}>
@@ -113,7 +123,7 @@ export default async function Admin() {
               </summary>
               <div className="stack" style={{ marginTop: 12 }}>
                 {c.stripeCustomerId
-                  ? <p className="small muted mono">{c.stripeCustomerId} · {c.stripeSubscriptionId ?? '—'} · subscribed {day(c.subscriptionStartedAt)} · limit {TB(Math.max(c.maxBlocks ?? 0, 4))}</p>
+                  ? <p className="small muted mono">{c.stripeCustomerId} · {c.stripeSubscriptionId ?? '—'} · subscribed {day(c.subscriptionStartedAt)} · limit {TB(maxBlocksFor(c.maxBlocks))}</p>
                   : <p className="small muted">Has never paid.{c.tenant ? '' : ' Signed in, but has not redeemed an invite.'}</p>}
                 {c.stripeSubscriptionId && <RefundForm userId={c.id} />}
                 {c.stripeCustomerId && !c.stripeSubscriptionId && <p className="small muted">No subscription.</p>}

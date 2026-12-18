@@ -2,11 +2,9 @@
 import { useActionState, useState } from 'react';
 import { addBlockAction, removeBlockAction, requestCapacityAction, withdrawAction, type BillingState } from './billing-actions';
 import { formatEuros } from '@/lib/plans';
+import { Message } from './forms';
 
 const none: BillingState = {};
-const Message = ({ state }: { state: BillingState }) => (
-  <>{state.error && <p className="error" role="alert">{state.error}</p>}{state.done && <p className="small" role="status">{state.done}</p>}</>
-);
 
 export function AddBlock({ monthlyLabel }: { monthlyLabel: string }) {
   const [state, action, pending] = useActionState(addBlockAction, none);

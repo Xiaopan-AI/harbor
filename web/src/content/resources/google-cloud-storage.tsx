@@ -1,5 +1,5 @@
 import type { Article } from './types';
-import { HARBOR, harborPrice } from './harbor';
+import { HARBOR } from './harbor';
 
 export const googleCloudStorage: Article = {
   slug: 'harbr-one-vs-google-cloud-storage',
@@ -10,7 +10,7 @@ export const googleCloudStorage: Article = {
   updated: '2026-12-16',
   checked: '2026-12-16',
   rows: [
-    { label: 'Price', harbor: harborPrice(), them: '$0.02 per GiB a month, plus operations and downloads' },
+    { label: 'Price', harbor: HARBOR.price, them: '$0.02 per GiB a month, plus operations and downloads' },
     { label: 'Free to start', harbor: HARBOR.free, them: '5 GB free in three US regions; $300 trial credit, card required' },
     { label: 'Restoring your backups', harbor: 'Free', them: '100 GB a month free, then $0.12 per GiB' },
     { label: 'Deleted backups', harbor: 'Gone, and no longer billed', them: 'Kept, and billed, for 7 more days by default' },

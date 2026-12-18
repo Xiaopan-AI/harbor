@@ -66,6 +66,10 @@ test('edge: access key id from header and from presigned query', () => {
   assert.equal(accessKeyId(query.headers, query.url), ID);
   assert.equal(accessKeyId({}, new URL('http://e/')), null);
   assert.equal(accessKeyId({ authorization: 'AWS4-HMAC-SHA256 Credential=../../etc/20261215/' }, new URL('http://e/')), null);
+  // As rclone reads it: spaces removed, and the header alone when there is one, never the query.
+  const other = 'HBRAOTHERAAAAAAAAAAA';
+  assert.equal(accessKeyId({ authorization: `AWS4-HMAC-SHA256 Credential=${ID} /20261215/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=ab` }, query.url), ID);
+  assert.equal(accessKeyId({ authorization: 'AWS4-HMAC-SHA256 Signature=ab' }, new URL(`http://e/b/k?X-Amz-Credential=${other}%2F20261215%2Fus-east-1%2Fs3%2Faws4_request`)), null);
 });
 
 test('edge decisions', () => {
@@ -102,10 +106,6 @@ test('edge decisions', () => {
   assert.equal(code(request('PUT', '/b/k', { 'content-length': 'abc' }), ID, active()), 'MissingContentLength');
   assert.equal(declaredLength({}), 0); // no body at all, e.g. creating a bucket
   assert.equal(declaredLength({ 'content-length': '7', 'x-amz-decoded-content-length': '5' }), 7);
-  // presigned lifetime
-  assert.equal(code(request('GET', '/b/k?X-Amz-Expires=604800'), ID, active()), null);
-  assert.equal(code(request('GET', '/b/k?X-Amz-Expires=604801'), ID, active()), 'AuthorizationQueryParametersError');
-  assert.equal(code(request('GET', '/b/k?X-Amz-Expires=abc'), ID, active()), 'AuthorizationQueryParametersError');
 });
 
 test('key cache: caches, strips wrapped secrets, invalidates, fails on web errors', async () => {
@@ -419,6 +419,42 @@ test('edge: parallel uploads cannot all pass the quota check during the disk che
   const statuses = (await Promise.all([put(1), put(2)])).map((r) => r.status).sort();
   assert.deepEqual(statuses, [200, 403]);
   e.close();
+});
+
+test('edge: rclone sees the headers before any body, so a request it refuses frees its slot at once', async () => {
+  const e = await edgeWith((req, res) => { res.writeHead(403); res.end('<Error><Code>SignatureDoesNotMatch</Code></Error>'); });
+  // Headers sent, the 100-byte body never: rclone must still get to answer.
+  const req = http.request(`${e.url}/b/k`, { method: 'PUT', headers: { ...e.auth, 'content-length': '100' } });
+  req.flushHeaders();
+  const status = await new Promise((resolve, reject) => {
+    req.on('response', (r) => { r.resume(); resolve(r.statusCode); });
+    req.on('error', reject);
+    setTimeout(() => reject(new Error('no answer: the edge held the headers back')), 3000).unref();
+  });
+  req.destroy();
+  assert.equal(status, 403);
+  e.close();
+});
+
+test('edge: low disk refuses a PUT that would not fit, never the completion that frees space', async () => {
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end()); }, active(),
+    { minFreeBytes: 100, freeBytes: async () => 120 });
+  assert.equal((await fetch(`${e.url}/b/small`, { method: 'PUT', body: 'x'.repeat(10), headers: e.auth })).status, 200);
+  assert.equal((await fetch(`${e.url}/b/big`, { method: 'PUT', body: 'x'.repeat(30), headers: e.auth })).status, 503);
+  assert.equal((await fetch(`${e.url}/b/k?uploadId=u1`, { method: 'POST', body: '<x/>', headers: e.auth })).status, 200);
+  e.close();
+});
+
+test('edge: parallel uploads cannot all pass the disk check while their keys are looked up', async () => {
+  // A slow key lookup: both uploads pass the first disk check before either is counted.
+  const slow = { ledger: createLedger(), get: async () => { await new Promise((r) => setTimeout(r, 50)); return active({ remainingBytes: 1e9 }); } };
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end()); }, active(),
+    { keys: slow, minFreeBytes: 100, freeBytes: async () => 200 });
+  const put = (n) => fetch(`${e.url}/b/k${n}`, { method: 'PUT', body: 'x'.repeat(80), headers: e.auth });
+  try {
+    const statuses = (await Promise.all([put(1), put(2)])).map((r) => r.status).sort();
+    assert.deepEqual(statuses, [200, 503]);
+  } finally { e.close(); }
 });
 
 test('edge: server-side copies are refused', async () => {

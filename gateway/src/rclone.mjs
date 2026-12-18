@@ -45,7 +45,7 @@ export function tenantEnv(config, tenant, passwords, inherited) {
 
 export function run(config, args, env, timeoutMs = 300_000) {
   return new Promise((resolve, reject) => {
-    const child = spawn('rclone', [...args, '--config', config.rcloneConfig, '--retries=2', '--log-level=ERROR'],
+    const child = spawn('rclone', [...args, '--config', config.rcloneConfig, '--retries=2', '--log-level=ERROR', `--tpslimit=${config.tpslimit}`],
       { env, stdio: ['ignore', 'pipe', 'pipe'], timeout: timeoutMs });
     let stdout = '', stderr = '';
     child.stdout.on('data', (d) => { stdout += d; });

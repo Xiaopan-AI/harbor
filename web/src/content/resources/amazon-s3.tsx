@@ -1,5 +1,5 @@
 import type { Article } from './types';
-import { HARBOR, harborPrice } from './harbor';
+import { HARBOR } from './harbor';
 
 export const amazonS3: Article = {
   slug: 'harbr-one-vs-amazon-s3',
@@ -10,7 +10,7 @@ export const amazonS3: Article = {
   updated: '2026-12-16',
   checked: '2026-12-16',
   rows: [
-    { label: 'Price', harbor: harborPrice(), them: '$0.023 per GB a month, plus requests and downloads' },
+    { label: 'Price', harbor: HARBOR.price, them: '$0.023 per GB a month, plus requests and downloads' },
     { label: 'Free to start', harbor: HARBOR.free, them: 'Credits on a free plan that closes after 6 months' },
     { label: 'Restoring your backups', harbor: 'Free', them: 'First 100 GB a month free, then $0.09 per GB' },
     { label: 'Spending cap', harbor: 'Built in: when your space is full, uploads stop and the bill stays the same', them: 'None; budget alerts only' },

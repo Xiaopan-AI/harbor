@@ -1,5 +1,5 @@
 import type { Article } from './types';
-import { HARBOR, harborPrice } from './harbor';
+import { HARBOR } from './harbor';
 
 export const digitaloceanSpaces: Article = {
   slug: 'harbr-one-vs-digitalocean-spaces',
@@ -10,7 +10,7 @@ export const digitaloceanSpaces: Article = {
   updated: '2026-12-16',
   checked: '2026-12-16',
   rows: [
-    { label: 'Price', harbor: harborPrice(), them: '$5 a month including 250 GiB, then $0.02 per GiB' },
+    { label: 'Price', harbor: HARBOR.price, them: '$5 a month including 250 GiB, then $0.02 per GiB' },
     { label: 'Free to start', harbor: HARBOR.free, them: '$5 credit for 90 days; card required' },
     { label: 'Minimum charge', harbor: 'None', them: '$5 a month while any bucket exists' },
     { label: 'Restoring your backups', harbor: 'Free', them: '1,024 GiB a month included, then $0.01 per GiB' },

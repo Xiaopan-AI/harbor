@@ -4,14 +4,18 @@ import http from 'node:http';
 import { statfs } from 'node:fs/promises';
 import { ACCESS_KEY_ID } from './crypto.mjs';
 
-export const MAX_PRESIGN_SECONDS = 7 * 24 * 3600;
 const MAX_CONCURRENT_PER_KEY = 32;
 const COMPLETE_REPLAY_MS = 10 * 60_000;
 
+// The key rclone will check, read the way it reads it: the Authorization header alone when there
+// is one, with its spaces removed; the presigned query only when there is none. Reading it any
+// other way would let a request be judged by one key's rules and served under another's.
 export function accessKeyId(headers, url) {
-  const header = /Credential=([^/,\s]+)\//.exec(headers.authorization ?? '')?.[1];
-  const id = header ?? (url.searchParams.get('X-Amz-Credential') ?? '').split('/')[0];
-  return ACCESS_KEY_ID.test(id) ? id : null;
+  const auth = headers.authorization;
+  const id = auth
+    ? /^AWS4-HMAC-SHA256Credential=([^/,]+)\//.exec(auth.replace(/\s/g, ''))?.[1]
+    : (url.searchParams.get('X-Amz-Credential') ?? '').split('/')[0];
+  return id && ACCESS_KEY_ID.test(id) ? id : null;
 }
 
 const refuse = (status, code, message) => ({ status, code, message });
@@ -47,10 +51,6 @@ export function storesObject(method, url) {
 export function decide({ method, headers, url }, id, state, pendingBytes = 0) {
   if (!id) return refuse(403, 'AccessDenied', 'Requests must be signed with a Harbor access key.');
   if (!state || state.status !== 'active') return refuse(403, 'InvalidAccessKeyId', 'The access key does not exist or has been revoked.');
-  const expires = url.searchParams.get('X-Amz-Expires');
-  if (expires !== null && !(Number(expires) <= MAX_PRESIGN_SECONDS)) {
-    return refuse(400, 'AuthorizationQueryParametersError', 'Presigned URLs may be valid for at most 7 days.');
-  }
   const write = ['PUT', 'POST', 'DELETE', 'PATCH'].includes(method);
   if (write && state.readOnly) return refuse(403, 'AccessDenied', 'This access key is read only.');
   // The only POSTs let through are starting or completing a multipart upload and batch delete.
@@ -90,6 +90,7 @@ function sendError(req, res, { status, code, message }) {
 export function createEdge({ keys, activity, signedByHolder, upstreamPort, tempDir, minFreeBytes = 0, freeBytes }) {
   const inFlight = new Map();  // access key id -> open requests
   const reserved = new Map();  // tenant -> bytes of uploads in progress
+  let inFlightBytes = 0; // declared size of uploads still arriving, across tenants
   const completes = new Map(); // upload -> promise of the first CompleteMultipartUpload result
   // tenant -> count of uploads that worked: a refusal confirmed after a later success is out of date.
   const storedCount = new Map();
@@ -115,6 +116,9 @@ export function createEdge({ keys, activity, signedByHolder, upstreamPort, tempD
         up.on('error', reject);
       });
       upstream.on('error', reject);
+      // Headers go to rclone now, not with the first body byte: a request whose signature fails is
+      // refused at once, and cannot hold a slot and a quota reservation by never sending a body.
+      upstream.flushHeaders();
       if (maxBody !== null) { // stop a body that outgrows what it declared; nothing is stored
         let seen = 0;
         req.on('data', (chunk) => { seen += chunk.length; if (seen > maxBody) upstream.destroy(new Error('body exceeds declared size')); });
@@ -134,10 +138,13 @@ export function createEdge({ keys, activity, signedByHolder, upstreamPort, tempD
     // The disk check comes before the key state is read: nothing may await between reading that
     // state and reserving quota, or a measurement acknowledged in between would pair an old
     // allowance with a cleared ledger.
-    const upload = req.method === 'PUT' || req.method === 'POST';
-    if (upload && minFreeBytes && await freeBytes().catch(() => Infinity) < minFreeBytes) {
-      return sendError(req, res, refuse(503, 'SlowDown', 'Harbor is temporarily out of upload working space. Retry shortly.'));
-    }
+    // Only a PUT brings data to the disk; completing a multipart upload frees it, so it is never
+    // refused here. Uploads still arriving count against the space left: checked here, and again
+    // with no await before the upload is counted, as others may have started during the lookup.
+    const diskOut = refuse(503, 'SlowDown', 'Harbor is temporarily out of upload working space. Retry shortly.');
+    const free = req.method === 'PUT' && minFreeBytes ? await freeBytes().catch(() => Infinity) : Infinity;
+    const noRoom = () => free - inFlightBytes - (declaredLength(req.headers) ?? 0) < minFreeBytes;
+    if (noRoom()) return sendError(req, res, diskOut);
     const id = accessKeyId(req.headers, url);
     let state = null;
     if (id) {
@@ -166,18 +173,23 @@ export function createEdge({ keys, activity, signedByHolder, upstreamPort, tempD
       return;
     }
     if ((inFlight.get(id) ?? 0) >= MAX_CONCURRENT_PER_KEY) return sendError(req, res, refuse(503, 'SlowDown', 'Too many concurrent requests for this access key.'));
+    if (noRoom()) return sendError(req, res, diskOut);
     if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();
 
     const length = req.method === 'PUT' ? declaredLength(req.headers) : 0;
     const tenant = state.tenant;
     inFlight.set(id, (inFlight.get(id) ?? 0) + 1);
     reserved.set(tenant, (reserved.get(tenant) ?? 0) + length);
+    inFlightBytes += length;
     const done = (result) => {
       inFlight.set(id, inFlight.get(id) - 1);
       if (!inFlight.get(id)) inFlight.delete(id);
       reserved.set(tenant, reserved.get(tenant) - length);
       if (!reserved.get(tenant)) reserved.delete(tenant);
+      inFlightBytes -= length;
       activity.used(id);
+      // Any answered request on a multipart upload, a listing of its parts included, keeps it alive.
+      if (result && result.status < 300 && uploadKey) keys.ledger.touchUpload(tenant, uploadKey);
       if (result && result.status < 300 && req.method !== 'GET' && req.method !== 'HEAD') {
         activity.wrote(tenant);
         // Uploads work again: an object or part stored, or a multipart upload completed. Not a

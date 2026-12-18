@@ -57,6 +57,13 @@
       "when": 1797570875588,
       "tag": "0007_waitlist_invites",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797578011355,
+      "tag": "0008_drop_unused_account_flags",
+      "breakpoints": true
     }
   ]
 }

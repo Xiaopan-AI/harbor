@@ -1,5 +1,5 @@
 import type { Article } from './types';
-import { HARBOR, harborPrice } from './harbor';
+import { HARBOR } from './harbor';
 
 export const idriveE2: Article = {
   slug: 'harbr-one-vs-idrive-e2',
@@ -10,7 +10,7 @@ export const idriveE2: Article = {
   updated: '2026-12-16',
   checked: '2026-12-16',
   rows: [
-    { label: 'Price', harbor: harborPrice(), them: '$6 per TB a month; yearly plans cheaper' },
+    { label: 'Price', harbor: HARBOR.price, them: '$6 per TB a month; yearly plans cheaper' },
     { label: 'Minimum charge', harbor: 'None; 1 GB free', them: '1 TB a month ($6), whatever you store' },
     { label: 'Free to start', harbor: HARBOR.free, them: '10 GB free trial' },
     { label: 'Restoring your backups', harbor: 'Free', them: 'Free up to 3× what you store each month, then $0.01 per GB' },

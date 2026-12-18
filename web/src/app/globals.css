@@ -32,6 +32,10 @@ summary, .rows p { overflow-wrap: anywhere; }
 .nav-link[aria-current="page"] { background: #E6E8E1; color: var(--ink); font-weight: 500; }
 .nav-foot { margin-top: auto; display: flex; flex-direction: column; gap: 4px; }
 .nav-email { padding: 8px 12px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.nav-admin { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.nav-tip { display: none; position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 10; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 6px; background: var(--ink); color: #fff; font-size: 13px; font-weight: 400; line-height: 1.4; box-shadow: 0 4px 14px rgba(0,0,0,.18); pointer-events: none; }
+@media (hover: hover) and (min-width: 641px) { .nav-admin:hover .nav-tip, .nav-admin:focus-visible .nav-tip { display: flex; } }
+.badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--warn); color: #fff; font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
 .main { flex: 999 1 560px; min-width: 0; padding: 40px 48px 56px; }
 .main > .stack { max-width: 920px; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); text-decoration: none; }
@@ -184,6 +188,7 @@ dialog::backdrop { background: rgb(16 22 28 / 0.45); }
   .nav-foot { margin: 0 0 0 auto; flex-direction: row; align-items: center; gap: 4px; }
   .nav-foot .nav-link { width: auto; padding: 8px 10px; white-space: nowrap; }
   .nav-email { display: none; }
+  .nav-admin .badge { position: absolute; top: -4px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; font-size: 11px; line-height: 18px; }
   .main { padding: 28px 20px 36px; }
   .big { font-size: 40px; }
 }

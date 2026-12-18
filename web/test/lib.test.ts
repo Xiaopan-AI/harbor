@@ -27,18 +27,16 @@ test('quota: trial, then 250 GB per block', () => {
 
 test('key state', () => {
   const key = { readOnly: false, expiresAt: null, revokedAt: null };
-  const owner = { tenant: 'u_aaaaaaaaaaaaaaaa', blocks: 0, suspendedAt: null, readOnlySince: null, usedBytes: 100 };
+  const owner = { tenant: 'u_aaaaaaaaaaaaaaaa', blocks: 0, usedBytes: 100 };
   const now = new Date('2026-12-15T00:00:00Z');
   assert.deepEqual(keyState(key, owner, now), { status: 'active', readOnly: false, tenant: owner.tenant, writable: true, remainingBytes: FREE_BYTES - 100 });
   assert.equal(keyState({ ...key, revokedAt: now }, owner, now).status, 'revoked');
   assert.equal(keyState({ ...key, expiresAt: new Date('2026-12-14T00:00:00Z') }, owner, now).status, 'expired');
   assert.equal(keyState({ ...key, expiresAt: new Date('2026-12-16T00:00:00Z') }, owner, now).status, 'active');
-  assert.equal(keyState(key, { ...owner, suspendedAt: now }, now).status, 'suspended');
   assert.equal(keyState(key, { ...owner, tenant: null }, now).status, 'suspended');
   const full = keyState(key, { ...owner, usedBytes: FREE_BYTES + 5 }, now);
   assert.equal(full.writable, false);
   assert.equal(full.remainingBytes, 0);
-  assert.equal(keyState(key, { ...owner, readOnlySince: now }, now).writable, false);
   assert.equal(keyState(key, { ...owner, blocks: 1 }, now).remainingBytes, BLOCK_BYTES - 100);
 });
 

@@ -4,13 +4,12 @@ import { db, schema } from '@/db';
 import { openPortal, startCheckout } from '../../billing-actions';
 import { AddBlock, RemoveBlock, RequestCapacity, Withdraw } from '../../billing-forms';
 import { BLOCK_CENTS, FIRST_STEP_CENTS, formatEuros, LIVE_STATUSES, maxBlocksFor, MIN_PAID_BLOCKS, monthlyCents, WITHDRAWAL_DAYS, withinWithdrawal } from '@/lib/plans';
-import { formatBytes, quotaBytes } from '@/lib/quota';
+import { day, formatBytes, quotaBytes } from '@/lib/quota';
 import { requireTenant } from '@/lib/session';
 import { billingEnabled } from '@/lib/stripe';
 
 export const metadata: Metadata = { title: 'Billing' };
 
-const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : '—');
 
 export default async function Billing({ searchParams }: { searchParams: Promise<{ checkout?: string }> }) {
   const user = await requireTenant();

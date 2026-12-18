@@ -5,6 +5,11 @@ import { WARN_PERCENTS } from '@/lib/storage-emails';
 import { editInviteCode } from '@/lib/invite-code';
 import { showNewKey } from '@/lib/new-key';
 
+/** An action's outcome under its form: the error, or what was done. */
+export const Message = ({ state }: { state: { error?: string; done?: string } }) => (
+  <>{state.error && <p className="error" role="alert">{state.error}</p>}{state.done && <p className="small" role="status">{state.done}</p>}</>
+);
+
 const none: FormState = {};
 
 export function InviteForm() {

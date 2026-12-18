@@ -74,7 +74,8 @@ export async function revokeKey(form: FormData) {
   const [key] = await db().update(schema.accessKeys).set({ revokedAt: new Date() })
     .where(and(eq(schema.accessKeys.id, id), eq(schema.accessKeys.userId, user.id), isNull(schema.accessKeys.revokedAt))).returning();
   if (key) {
-    await invalidate({ accessKeyId: id }); // takes effect on the next request
+    // Takes effect on the next request; if the gateway is away, its cache expires within a minute.
+    await invalidate({ accessKeyId: id }).catch((error) => console.error(error));
     await audit(user.id, 'key.revoke', { id });
   }
   revalidatePath('/keys');
@@ -87,8 +88,8 @@ export async function createBucketAction(_: FormState, form: FormData): Promise<
   if (user.buckets.some((b) => b.name === name)) return { error: 'You already have a bucket with that name.' };
   try {
     await createBucket(user, name);
-    await refreshUsage(user);
   } catch { return { error: 'The bucket could not be created. Try again in a minute.' }; }
+  await refreshUsage(user).catch((error) => console.error(error)); // a failed measurement is retried by the scheduler
   await audit(user.id, 'bucket.create', { name });
   revalidatePath('/dashboard');
   return {};
@@ -101,8 +102,8 @@ export async function deleteBucketAction(_: FormState, form: FormData): Promise<
   if (form.get('confirm') !== name) return { error: 'Type the bucket name exactly to confirm.' };
   try {
     await deleteBucket(user, name);
-    await refreshUsage(user);
   } catch { return { error: 'The bucket could not be deleted. Try again in a minute.' }; }
+  await refreshUsage(user).catch((error) => console.error(error)); // a failed measurement is retried by the scheduler
   await audit(user.id, 'bucket.delete', { name });
   revalidatePath('/dashboard');
   return {};

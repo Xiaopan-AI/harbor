@@ -1,5 +1,5 @@
 import type { Article } from './types';
-import { HARBOR, harborPrice } from './harbor';
+import { HARBOR } from './harbor';
 
 export const hetznerObjectStorage: Article = {
   slug: 'harbr-one-vs-hetzner-object-storage',
@@ -10,7 +10,7 @@ export const hetznerObjectStorage: Article = {
   updated: '2026-12-16',
   checked: '2026-12-16',
   rows: [
-    { label: 'Price', harbor: harborPrice(), them: '€6.49 a month including 1 TB (excl. VAT)' },
+    { label: 'Price', harbor: HARBOR.price, them: '€6.49 a month including 1 TB (excl. VAT)' },
     { label: 'Free to start', harbor: HARBOR.free, them: 'No free tier' },
     { label: 'Minimum charge', harbor: 'None', them: '€6.49 a month while any bucket exists, even an empty one' },
     { label: 'Encryption', harbor: 'Always on, nothing to set up', them: 'None by default; you supply your own key with every upload' },

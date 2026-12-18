@@ -25,7 +25,9 @@ export const deleteBucket = (t: Tenant, name: string) => call('/buckets/delete',
 export const MEASUREMENT_LEASE_MS = 3_600_000 + 10 * 60_000; // the gateway call's timeout plus slack
 
 /** Measures the tenant's storage and records it; quota decisions use this number. */
-export async function refreshUsage(t: Tenant) {
+// `idle`: the scheduler's runs can overlap, so it measures an account only if no other measurement
+// holds it (no mark, or one older than the lease); returns undefined when skipped.
+export async function refreshUsage(t: Tenant, { idle = false } = {}) {
   // Clear the dirty flag before measuring: a write reported during or after the measurement sets
   // it again and is picked up by the next run, instead of being wiped out by this one. The
   // "measuring since" mark is stored with it, so a run cut short by a restart is not lost: the
@@ -34,7 +36,10 @@ export async function refreshUsage(t: Tenant) {
   const startedAt = new Date();
   const finished = () => db().update(schema.users).set({ usageMeasuringSince: null })
     .where(and(mine, eq(schema.users.usageMeasuringSince, startedAt))); // only this run's own mark
-  await db().update(schema.users).set({ usageDirty: false, usageMeasuringSince: startedAt }).where(mine);
+  const free = or(isNull(schema.users.usageMeasuringSince), lt(schema.users.usageMeasuringSince, new Date(startedAt.getTime() - MEASUREMENT_LEASE_MS)));
+  const claimed = await db().update(schema.users).set({ usageDirty: false, usageMeasuringSince: startedAt })
+    .where(idle ? and(mine, free) : mine).returning({ id: schema.users.id });
+  if (!claimed.length) return;
   let usage: { buckets: BucketUsage[]; bytes: number; measuredThrough: string };
   try { usage = await call('/usage', crypt(t), 3_600_000); } catch (error) {
     await db().update(schema.users).set({ usageDirty: true }).where(mine);
