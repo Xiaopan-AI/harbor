@@ -212,6 +212,19 @@ test('edge: a refusal not signed by the key holder is not reported full', async 
   e.close();
 });
 
+test('edge: a refusal confirmed after a later upload worked is not reported full', async () => {
+  let release;
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end()); }, active({ remainingBytes: 10 }),
+    { signedByHolder: () => new Promise((r) => { release = r; }) });
+  assert.equal((await fetch(`${e.url}/b/big`, { method: 'PUT', body: 'x'.repeat(20), headers: e.auth })).status, 403);
+  assert.equal((await fetch(`${e.url}/b/small`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
+  release(true);
+  await tick();
+  assert.deepEqual(e.marks.stored, ['u_aaaaaaaaaaaaaaaa']);
+  assert.deepEqual(e.marks.full, []);
+  e.close();
+});
+
 const AWS_SECRET = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', AWS_NOW = Date.UTC(2013, 4, 24, 0, 1);
 const awsGet = (over = {}) => ({ method: 'GET', rawUrl: '/test.txt', headers: {
   host: 'examplebucket.s3.amazonaws.com', range: 'bytes=0-9', 'x-amz-date': '20130524T000000Z',

@@ -91,6 +91,9 @@ export function createEdge({ keys, activity, signedByHolder, upstreamPort, tempD
   const inFlight = new Map();  // access key id -> open requests
   const reserved = new Map();  // tenant -> bytes of uploads in progress
   const completes = new Map(); // upload -> promise of the first CompleteMultipartUpload result
+  // tenant -> count of uploads that worked: a refusal confirmed after a later success is out of date.
+  const storedCount = new Map();
+  const stored = (tenant) => { storedCount.set(tenant, (storedCount.get(tenant) ?? 0) + 1); activity.stored(tenant); };
   freeBytes ??= async () => { const s = await statfs(tempDir); return s.bavail * s.bsize; };
 
   // Forwards the request unchanged (the Host header is part of the signature).
@@ -156,9 +159,9 @@ export function createEdge({ keys, activity, signedByHolder, upstreamPort, tempD
       // The edge checks only the access key ID, which anyone can copy; rclone, which checks the
       // signature, never sees a refused request. So a refusal emails the owner only when signed.
       if (refusal.full && signedByHolder) {
-        const tenant = state.tenant;
+        const tenant = state.tenant, before = storedCount.get(tenant);
         signedByHolder(id, { method: req.method, rawUrl: req.url, headers: req.headers })
-          .then((signed) => { if (signed) activity.full(tenant); }, (error) => console.error(`signature check failed: ${error.message}`));
+          .then((signed) => { if (signed && storedCount.get(tenant) === before) activity.full(tenant); }, (error) => console.error(`signature check failed: ${error.message}`));
       }
       return;
     }
@@ -180,7 +183,7 @@ export function createEdge({ keys, activity, signedByHolder, upstreamPort, tempD
         // Uploads work again: an object or part stored, or a multipart upload completed. Not a
         // bucket created, a batch delete or the start of a multipart upload, which store nothing,
         // and not a completion that failed inside its 200 response.
-        if (storesObject(req.method, url) && !result.body?.includes('<Error>')) activity.stored(tenant);
+        if (storesObject(req.method, url) && !result.body?.includes('<Error>')) stored(tenant);
         // Counted against the tenant until a storage measurement covers it.
         if (partNumber) keys.ledger.chargePart(tenant, uploadKey, partNumber, length);
         else if (req.method === 'PUT') keys.ledger.charge(tenant, length);
