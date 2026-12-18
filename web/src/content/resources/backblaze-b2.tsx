@@ -1,5 +1,5 @@
 import type { Article } from './types';
-import { HARBOR, harborPrice } from './harbor';
+import { HARBOR } from './harbor';
 
 export const backblazeB2: Article = {
   slug: 'harbr-one-vs-backblaze-b2',
@@ -10,7 +10,7 @@ export const backblazeB2: Article = {
   updated: '2026-12-16',
   checked: '2026-12-16',
   rows: [
-    { label: 'Price', harbor: harborPrice(), them: '$6.95 per TB a month' },
+    { label: 'Price', harbor: HARBOR.price, them: '$6.95 per TB a month' },
     { label: 'Free to start', harbor: HARBOR.free, them: 'First 10 GB free' },
     { label: 'Restoring your backups', harbor: 'Free', them: 'Free up to 3× what you store each month, then $0.01 per GB' },
     { label: 'Encryption', harbor: 'Always on, file names included', them: 'Off unless you turn it on for each bucket; file names never encrypted' },

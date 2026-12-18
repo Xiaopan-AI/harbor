@@ -1,5 +1,5 @@
 import type { Article } from './types';
-import { HARBOR, harborPrice } from './harbor';
+import { HARBOR } from './harbor';
 
 export const wasabi: Article = {
   slug: 'harbr-one-vs-wasabi',
@@ -10,7 +10,7 @@ export const wasabi: Article = {
   updated: '2026-12-16',
   checked: '2026-12-16',
   rows: [
-    { label: 'Price', harbor: harborPrice(), them: '$7.99 per TB a month' },
+    { label: 'Price', harbor: HARBOR.price, them: '$7.99 per TB a month' },
     { label: 'Minimum charge', harbor: 'None; 1 GB free', them: '1 TB a month ($7.99), whatever you store' },
     { label: 'Deleting a backup early', harbor: 'Free', them: 'Billed as if kept 90 days' },
     { label: 'Free to start', harbor: HARBOR.free, them: '30-day trial' },

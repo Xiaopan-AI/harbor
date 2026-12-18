@@ -20,7 +20,7 @@ export const billingEnabled = () => stripe() !== null;
 const must = () => stripe() ?? (() => { throw new Error('Billing is not configured.'); })();
 
 const fromUnix = (s: number | null | undefined) => (s ? new Date(s * 1000) : null);
-const idOf = (v: string | { id: string } | null | undefined) => (typeof v === 'string' ? v : v?.id ?? null);
+export const idOf = (v: string | { id: string } | null | undefined) => (typeof v === 'string' ? v : v?.id ?? null);
 
 /** The user's Stripe customer, created once and tied to the user's ID. */
 export async function ensureCustomer(user: User): Promise<string> {
@@ -126,6 +126,9 @@ async function syncLocked(tx: Tx, customerId: string): Promise<string | null> {
 export async function checkoutUrl(user: User): Promise<string> {
   const e = env();
   const customer = await ensureCustomer(user);
+  // Back from a checkout before its webhook arrived, the page still offers to buy: a live plan in
+  // Stripe sends the customer back instead of starting a second subscription.
+  if (LIVE_STATUSES.has((await currentSubscription(customer))?.status ?? '')) return `${e.APP_URL}/billing`;
   const { data: open } = await must().checkout.sessions.list({ customer, status: 'open', limit: 10 });
   const reusable = open.find((s) => s.mode === 'subscription' && s.url && s.expires_at - Date.now() / 1000 > 15 * 60);
   if (reusable?.url) return reusable.url;
@@ -164,9 +167,9 @@ const customerOf = (user: Pick<User, 'stripeCustomerId'>) => {
 const auditIn = (tx: Tx, userId: string, action: string, detail: Record<string, unknown>) => tx.insert(schema.auditLog).values({ userId, action, detail });
 const freshUser = async (tx: Tx, id: string) => (await tx.select().from(schema.users).where(eq(schema.users.id, id)))[0];
 
-async function liveItem(user: User) {
+async function liveItem(user: User, fetched?: Stripe.Subscription) {
   if (!user.stripeSubscriptionId) throw new Error('No subscription.');
-  const sub = await must().subscriptions.retrieve(user.stripeSubscriptionId);
+  const sub = fetched ?? await must().subscriptions.retrieve(user.stripeSubscriptionId);
   if (!LIVE_STATUSES.has(sub.status) || sub.cancel_at) throw new Error('The subscription is not active.');
   if (sub.pending_update) throw new Error('A previous change is waiting for payment.');
   return { sub, item: sub.items.data[0] };
@@ -203,7 +206,7 @@ async function addBlockLocked(tx: Tx, user: User, target: number, prorationDate:
   if (!user.stripeSubscriptionId) throw new Error('No subscription.');
   const current = await must().subscriptions.retrieve(user.stripeSubscriptionId);
   if ((current.items.data[0]?.quantity ?? 0) >= target && !current.pending_update) return {}; // already done
-  const { sub, item } = await liveItem(user);
+  const { sub, item } = await liveItem(user, current);
   const blocks = (item.quantity ?? 0) + 1;
   if (blocks !== target) throw new Error('Your plan changed in the meantime. Check the price again.');
   if (Math.max(blocks, user.heldBlocks) > maxBlocksFor(user.maxBlocks)) throw new Error('Over the storage limit.');
@@ -324,7 +327,15 @@ async function cancelAndRefundLocked(tx: Tx, user: User, mode: RefundMode, by: {
   if (sub.status !== 'canceled') sub = await must().subscriptions.cancel(sub.id, { prorate: false, invoice_now: false,
     cancellation_details: { comment: by.reason } });
   const ended = endedAt(sub);
-  const invoices = await paidInvoices(sub.id, ended);
+  // From here the plan is already cancelled: a failure must not throw, or the audit row is rolled
+  // back and the customer, now without a live plan, cannot retry. It is recorded as failed, for an
+  // admin to finish from the refund form (a retry only completes what is missing).
+  let invoices: PaidInvoice[];
+  try { invoices = await paidInvoices(sub.id, ended); } catch (error) {
+    console.error('refund: listing invoices failed after the cancellation', sub.id, error);
+    await auditIn(tx, user.id, 'billing.cancel_refund', { mode, by: by.actor, lines: [], failed: ['invoices'] });
+    return { refundedCents: 0, failed: ['invoices'] };
+  }
   const lines = refundPlan(invoices, mode, ended);
   const failed: string[] = [];
   const memo = createHash('sha256').update(by.reason).digest('hex').slice(0, 12);
@@ -336,7 +347,7 @@ async function cancelAndRefundLocked(tx: Tx, user: User, mode: RefundMode, by: {
     try {
       await must().creditNotes.create({ invoice: line.invoiceId, amount: line.cents, refund_amount: line.cents,
         reason: 'order_change', memo: by.reason }, { idempotencyKey: `refund-${line.invoiceId}-${before}-${line.cents}-${memo}` });
-    } catch { failed.push(line.invoiceId); }
+    } catch (error) { console.error('refund: credit note failed', line.invoiceId, error); failed.push(line.invoiceId); }
   }
   await auditIn(tx, user.id, 'billing.cancel_refund', { mode, by: by.actor, lines, failed });
   return { refundedCents: lines.filter((l) => !failed.includes(l.invoiceId)).reduce((s, l) => s + l.cents, 0), failed };

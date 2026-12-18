@@ -16,9 +16,8 @@ export async function POST(request: Request) {
   let measured = 0, failed = 0;
   for (const user of dirty) {
     try {
-      await refreshUsage({ id: user.id, tenant: user.tenant!, wrappedPassword: user.wrappedPassword!, wrappedPassword2: user.wrappedPassword2! });
-      measured++;
-    } catch { failed++; }
+      if (await refreshUsage({ id: user.id, tenant: user.tenant!, wrappedPassword: user.wrappedPassword!, wrappedPassword2: user.wrappedPassword2! }, { idle: true })) measured++;
+    } catch (error) { failed++; console.error('measurement failed', user.tenant, error); }
   }
   const keyEmails = await warnExpiringKeys().catch((error) => { console.error(error); return 0; });
   await retryStorageEmails().catch((error) => console.error(error));

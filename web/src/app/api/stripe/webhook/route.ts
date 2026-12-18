@@ -1,6 +1,6 @@
 import type Stripe from 'stripe';
 import { env } from '@/lib/env';
-import { stripe, syncCustomer } from '@/lib/stripe';
+import { idOf, stripe, syncCustomer } from '@/lib/stripe';
 
 // Events that can change what a customer is entitled to. Everything else is acknowledged and ignored.
 const RELEVANT = new Set([
@@ -11,10 +11,7 @@ const RELEVANT = new Set([
   'invoice.paid', 'invoice.payment_failed',
 ]);
 
-const customerOf = (event: Stripe.Event): string | null => {
-  const object = event.data.object as { customer?: string | { id: string } | null };
-  return typeof object.customer === 'string' ? object.customer : object.customer?.id ?? null;
-};
+const customerOf = (event: Stripe.Event) => idOf((event.data.object as { customer?: string | { id: string } | null }).customer);
 
 export async function POST(request: Request) {
   const client = stripe();

@@ -4,7 +4,7 @@ import type Stripe from 'stripe';
 import { db, schema } from '@/db';
 import { decideRequestAction, deactivateCodeAction } from '../../admin-actions';
 import { CouponMaker, EmailCopyEditor, InviteMaker, RefundForm, WaitlistInviter } from '../../admin-forms';
-import { formatEuros } from '@/lib/plans';
+import { formatEuros, maxBlocksFor } from '@/lib/plans';
 import { formatBytes, quotaBytes } from '@/lib/quota';
 import { emailEnabled, waitlistAdmin } from '@/lib/notify';
 import { listWaitlist, type WaitingSignup } from '@/lib/waitlist';
@@ -113,7 +113,7 @@ export default async function Admin() {
               </summary>
               <div className="stack" style={{ marginTop: 12 }}>
                 {c.stripeCustomerId
-                  ? <p className="small muted mono">{c.stripeCustomerId} · {c.stripeSubscriptionId ?? '—'} · subscribed {day(c.subscriptionStartedAt)} · limit {TB(Math.max(c.maxBlocks ?? 0, 4))}</p>
+                  ? <p className="small muted mono">{c.stripeCustomerId} · {c.stripeSubscriptionId ?? '—'} · subscribed {day(c.subscriptionStartedAt)} · limit {TB(maxBlocksFor(c.maxBlocks))}</p>
                   : <p className="small muted">Has never paid.{c.tenant ? '' : ' Signed in, but has not redeemed an invite.'}</p>}
                 {c.stripeSubscriptionId && <RefundForm userId={c.id} />}
                 {c.stripeCustomerId && !c.stripeSubscriptionId && <p className="small muted">No subscription.</p>}

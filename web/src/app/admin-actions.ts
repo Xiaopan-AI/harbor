@@ -7,7 +7,7 @@ import { newInviteCode } from '@/lib/ids';
 import { forgetWaitlistCount } from '@/lib/admin-counts';
 import { audit } from '@/lib/internal';
 import { emailEnabled, inviteFromWaitlist, waitlistAdmin } from '@/lib/notify';
-import { planTotal } from '@/lib/plans';
+import { formatEuros, planTotal } from '@/lib/plans';
 import { requireAdmin } from '@/lib/session';
 import { COPY_FIELDS, COPY_MAX, EMAIL_KINDS, isEmailKind, type EmailCopy } from '@/lib/storage-emails';
 import { cancelAndRefund, previewRefund, stripe } from '@/lib/stripe';
@@ -42,7 +42,7 @@ export async function refundAction(_: AdminState, form: FormData): Promise<Admin
     const result = await cancelAndRefund(user, mode, { actor: `admin:${admin.id}`, reason: String(form.get('reason') || 'Refund by harbr.one') });
     revalidatePath('/admin');
     return result.failed.length ? { error: `Cancelled; refunds failed for ${result.failed.join(', ')}. Retry to finish.` }
-      : { done: `Cancelled and refunded €${(result.refundedCents / 100).toFixed(2)}.` };
+      : { done: `Cancelled and refunded ${formatEuros(result.refundedCents)}.` };
   } catch (error) { return { error: error instanceof Error ? error.message : 'Refund failed.' }; }
 }
 

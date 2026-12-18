@@ -3,7 +3,6 @@ import { formatBytes } from './quota.ts';
 
 /** Choices for the storage warning; null means no warning. The "full" email cannot be turned off. */
 export const WARN_PERCENTS = [50, 55, 60, 65, 70, 75, 80, 85, 90, 95] as const;
-export const DEFAULT_WARN_PERCENT = 80;
 /** A warning is sent again only after usage has dropped this many points below the threshold. */
 export const REARM_POINTS = 10;
 /** The "full" email is sent at most this often, even if uploads keep alternating between working and refused. */

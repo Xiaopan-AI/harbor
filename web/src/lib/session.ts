@@ -1,5 +1,6 @@
 import 'server-only';
 import { notFound, redirect } from 'next/navigation';
+import { cache } from 'react';
 import { getLogtoContext } from '@logto/next/server-actions';
 import { db, schema } from '@/db';
 import { env } from './env';
@@ -12,8 +13,8 @@ export const logtoConfig = () => {
 
 export type User = typeof schema.users.$inferSelect;
 
-/** The signed-in user's row, created on first sight; null when signed out. */
-export async function currentUser(): Promise<User | null> {
+/** The signed-in user's row, created on first sight; null when signed out. Once per request. */
+export const currentUser = cache(async (): Promise<User | null> => {
   const context = await getLogtoContext(logtoConfig());
   const sub = context.isAuthenticated ? context.claims?.sub : undefined;
   if (!sub) return null;
@@ -21,7 +22,7 @@ export async function currentUser(): Promise<User | null> {
   const [user] = await db().insert(schema.users).values({ logtoSub: sub, email })
     .onConflictDoUpdate({ target: schema.users.logtoSub, set: { email } }).returning();
   return user;
-}
+});
 
 export async function requireUser(): Promise<User> {
   return (await currentUser()) ?? redirect('/');

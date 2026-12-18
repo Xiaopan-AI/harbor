@@ -1,5 +1,5 @@
 import type { Article } from './types';
-import { HARBOR, harborPrice } from './harbor';
+import { HARBOR } from './harbor';
 
 export const cloudflareR2: Article = {
   slug: 'harbr-one-vs-cloudflare-r2',
@@ -10,7 +10,7 @@ export const cloudflareR2: Article = {
   updated: '2026-12-16',
   checked: '2026-12-16',
   rows: [
-    { label: 'Price', harbor: harborPrice(), them: '$0.0185 per GB a month for new subscribers from 1 January 2027 ($0.015 before)' },
+    { label: 'Price', harbor: HARBOR.price, them: '$0.0185 per GB a month for new subscribers from 1 January 2027 ($0.015 before)' },
     { label: 'Free to start', harbor: HARBOR.free, them: '10 GB a month and a monthly allowance of requests' },
     { label: 'Restoring your backups', harbor: 'Free', them: 'Free' },
     { label: 'Per-request fees', harbor: 'None', them: 'Yes, beyond the free allowance' },
