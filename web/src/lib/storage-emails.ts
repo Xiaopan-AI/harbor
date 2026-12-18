@@ -69,6 +69,18 @@ export const EMAIL_KINDS = {
       footer: 'You get this email once for each access key, 7 days before it expires.',
     },
   },
+  invite: {
+    name: 'Invite from the waitlist',
+    when: 'An admin invites someone from the waitlist. One per person.',
+    placeholders: { code: 'Their invite code, e.g. ABCD-EFGH-JKLM' },
+    defaults: {
+      subject: 'Your harbr.one invite is here',
+      heading: 'Your invite is here',
+      body: 'Thanks for waiting. Your invite code gives you 1 GB of backup storage, free.\n\nSign in to harbr.one, then enter the code when you are asked for it. It works once.',
+      button: 'Sign in to harbr.one',
+      footer: 'You get this email because you joined the harbr.one waitlist.',
+    },
+  },
 } satisfies Record<string, { name: string; when: string; placeholders: Record<string, string>; defaults: EmailCopy }>;
 export type EmailKind = keyof typeof EMAIL_KINDS;
 export const isEmailKind = (k: string): k is EmailKind => Object.hasOwn(EMAIL_KINDS, k);
@@ -130,14 +142,20 @@ function plain({ heading, top, body, cta, link, footer }: { heading: string; top
 export type EmailFacts =
   | { kind: 'usage_warning'; usedBytes: number; quota: number; threshold: number }
   | { kind: 'storage_full'; usedBytes: number; quota: number }
-  | { kind: 'key_expiry'; label: string; id: string; expiresAt: Date };
+  | { kind: 'key_expiry'; label: string; id: string; expiresAt: Date }
+  | { kind: 'invite'; code: string };
 
 const utc = (d: Date) => `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 
 /** Builds an email from its wording (the admin's, or the defaults) and the facts of this occasion. */
 export function renderEmail(to: string, facts_: EmailFacts, copy: EmailCopy, site: string): Email {
   let values: Record<string, string>, top: string, topText: string, cta: { href: string; label: string }, link: { href: string; label: string } | undefined;
-  if (facts_.kind === 'key_expiry') {
+  if (facts_.kind === 'invite') {
+    values = { code: facts_.code };
+    top = facts([['Invite code', facts_.code]]);
+    topText = `Invite code: ${facts_.code}`;
+    cta = { href: `${site}/`, label: fill(copy.button, values) };
+  } else if (facts_.kind === 'key_expiry') {
     const { label, id, expiresAt } = facts_;
     values = { key_label: label, key_id: id, expires: utc(expiresAt), expires_date: expiresAt.toISOString().slice(0, 10) };
     top = facts([['Key', label], ['Access key ID', id], ['Expires', utc(expiresAt)]]);
@@ -169,4 +187,5 @@ export const SAMPLE_FACTS: Record<EmailKind, EmailFacts> = {
   usage_warning: { kind: 'usage_warning', usedBytes: 412e9, quota: 500e9, threshold: 80 },
   storage_full: { kind: 'storage_full', usedBytes: 498.6e9, quota: 500e9 },
   key_expiry: { kind: 'key_expiry', label: 'my-server', id: 'HBRK7Q2M4XWZ8D3NPLA', expiresAt: new Date('2026-12-25T14:00:00Z') },
+  invite: { kind: 'invite', code: 'K7QM-4XWZ-8D3P' },
 };

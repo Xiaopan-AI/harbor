@@ -23,6 +23,9 @@ const schema = z.object({
   STRIPE_PORTAL_CONFIGURATION: z.string().startsWith('bpc_').optional(),
   // getwaitlist.com waitlist shown on the landing page when set; unset or empty hides it.
   WAITLIST_ID: z.string().trim().regex(/^\d*$/).transform((s) => (s ? Number(s) : undefined)).optional(),
+  // getwaitlist.com API key (My Account > API Keys): lists the waitlist on the admin page and takes
+  // invited people off it. Without it the admin page has no waitlist section.
+  WAITLIST_API_KEY: z.string().trim().min(1).optional(),
   // Email through resend.com. Without RESEND_API_KEY no email is sent; EMAIL_FROM is then ignored.
   RESEND_API_KEY: z.string().startsWith('re_').optional(),
   EMAIL_FROM: z.string().min(3).optional(), // e.g. harbr.one <noreply@harbr.one>, on a domain verified in Resend

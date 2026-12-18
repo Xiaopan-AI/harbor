@@ -5,10 +5,12 @@ import { z } from 'zod';
 import { db, schema } from '@/db';
 import { newInviteCode } from '@/lib/ids';
 import { audit } from '@/lib/internal';
+import { emailEnabled, inviteFromWaitlist, waitlistAdmin } from '@/lib/notify';
 import { planTotal } from '@/lib/plans';
 import { requireAdmin } from '@/lib/session';
 import { COPY_FIELDS, COPY_MAX, EMAIL_KINDS, isEmailKind, type EmailCopy } from '@/lib/storage-emails';
 import { cancelAndRefund, previewRefund, stripe } from '@/lib/stripe';
+import { listWaitlist } from '@/lib/waitlist';
 
 export type AdminState = { error?: string; done?: string; codes?: string[]; refundCents?: number };
 
@@ -124,4 +126,35 @@ export async function saveEmailCopyAction(_: AdminState, form: FormData): Promis
   await audit(admin.id, 'email.edit', { kind });
   revalidatePath('/admin');
   return { done: 'Saved. The next email of this kind uses it.' };
+}
+
+/** Invites people from the waitlist: the ticked ones, or the next N in line. Only confirmed signups. */
+export async function inviteWaitlistAction(_: AdminState, form: FormData): Promise<AdminState> {
+  const admin = await requireAdmin();
+  const wl = waitlistAdmin();
+  if (!wl || !emailEnabled()) return { error: 'Inviting from the waitlist needs WAITLIST_ID, WAITLIST_API_KEY and RESEND_API_KEY.' };
+  let waiting;
+  try { waiting = await listWaitlist(wl); } catch (error) {
+    console.error(error);
+    return { error: 'getwaitlist could not be reached. Try again in a moment.' };
+  }
+  const known = new Set((await db().select({ email: schema.invites.email }).from(schema.invites)).map((r) => r.email));
+  const open = waiting.filter((w) => w.verified && !known.has(w.email));
+  let chosen;
+  if (form.get('mode') === 'next') {
+    const n = Number(form.get('count'));
+    if (!Number.isInteger(n) || n < 1 || n > 50) return { error: 'Invite 1 to 50 people at a time.' };
+    chosen = open.slice(0, n);
+  } else {
+    const ticked = new Set(form.getAll('uuid').map(String));
+    if (!ticked.size) return { error: 'Tick the people to invite.' };
+    if (ticked.size > 50) return { error: 'Invite 1 to 50 people at a time.' };
+    chosen = open.filter((w) => ticked.has(w.uuid));
+  }
+  if (!chosen.length) return { error: 'Nobody to invite: they may have been invited already, or not confirmed their email yet.' };
+  const { invited, failed } = await inviteFromWaitlist(chosen);
+  await audit(admin.id, 'admin.invite_waitlist', { invited, failed });
+  revalidatePath('/admin');
+  const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
+  return { done: `Invited ${people(invited)}.${failed ? ` ${failed} email${failed === 1 ? '' : 's'} could not be sent yet and will be retried in a few minutes.` : ''}` };
 }

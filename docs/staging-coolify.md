@@ -134,7 +134,7 @@ For billing, add a Stripe **sandbox** (never the live account): run `scripts/str
 | `STRIPE_PRICE_ID`, `STRIPE_PORTAL_CONFIGURATION` | printed by the setup script |
 | `SUPERADMIN_ACCOUNT` | the owner's email |
 
-Leave `GTM_ID` unset on staging, so test visits stay out of the analytics. Leave `WAITLIST_ID` unset too, so test signups stay off the real waitlist. Leave `RESEND_API_KEY` unset unless you are testing email, so staging never writes to real people. Leave `PUBLIC_INDEXING` unset on staging: every page is then marked `noindex` and `robots.txt` disallows crawling.
+Leave `GTM_ID` unset on staging, so test visits stay out of the analytics. Leave `WAITLIST_ID` and `WAITLIST_API_KEY` unset too, so test signups stay off the real waitlist and staging never invites or offboards real people. Leave `RESEND_API_KEY` unset unless you are testing email, so staging never writes to real people. Leave `PUBLIC_INDEXING` unset on staging: every page is then marked `noindex` and `robots.txt` disallows crawling.
 
 ## 5. Private networking
 

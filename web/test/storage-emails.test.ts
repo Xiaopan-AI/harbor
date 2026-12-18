@@ -70,3 +70,11 @@ test('sendEmail: posts to Resend with the key, sender and an idempotency key', a
   const failing = (async () => new Response('bad', { status: 422 })) as typeof fetch;
   await assert.rejects(sendEmail({ apiKey: 're_test', from: 'x' }, { to: 'a', subject: 'S', text: 'T', html: 'H' }, 'k2', failing), /422/);
 });
+
+test('renderEmail: an invite shows its code and links to sign in', () => {
+  const email = renderEmail('a@example.com', { kind: 'invite', code: 'K7QM-4XWZ-8D3P' }, EMAIL_KINDS.invite.defaults, SITE);
+  assert.equal(email.subject, 'Your harbr.one invite is here');
+  assert.match(email.html, /K7QM-4XWZ-8D3P/);
+  assert.match(email.html, /href="https:\/\/harbr\.one\/"/);
+  assert.match(email.text, /Invite code: K7QM-4XWZ-8D3P/);
+});

@@ -3,8 +3,10 @@ import { and, eq, gt, inArray, isNotNull, isNull, lte, or, lt } from 'drizzle-or
 import { db, schema } from '@/db';
 import { sendEmail, type Email } from './email';
 import { env } from './env';
+import { newInviteCode } from './ids';
 import { quotaBytes } from './quota';
 import { siteUrl } from './site';
+import { offboardSignups } from './waitlist';
 import { EMAIL_KINDS, EXPIRY_NOTICE_MS, FULL_EMAIL_GAP_MS, renderEmail, usageWarningStep, type EmailCopy, type EmailFacts, type EmailKind } from './storage-emails';
 
 /** Email is sent only when RESEND_API_KEY is set; without it every notice below is skipped, not queued. */
@@ -127,4 +129,61 @@ export async function warnExpiringKeys() {
     } catch (error) { console.error(error); }
   }
   return sent;
+}
+
+// ---- Invites from the waitlist ----
+
+/** The admin page can list and invite the waitlist when getwaitlist's API key is set too. */
+export const waitlistAdmin = () => {
+  const { WAITLIST_ID: waitlistId, WAITLIST_API_KEY: apiKey } = env();
+  return waitlistId !== undefined && apiKey ? { waitlistId, apiKey } : null;
+};
+
+type Invite = typeof schema.invites.$inferSelect;
+
+async function deliverInvite(invite: Invite) {
+  const invites = schema.invites;
+  if (!invite.email) return;
+  await send(await compose(invite.email, { kind: 'invite', code: invite.code }), `invite/${invite.code}`);
+  await db().update(invites).set({ emailPending: false, emailedAt: new Date() }).where(eq(invites.code, invite.code));
+}
+
+/** Offboards invited people whose email went out, so they leave the queue; retried until getwaitlist takes it. */
+async function offboardInvited() {
+  const wl = waitlistAdmin();
+  if (!wl) return;
+  const invites = schema.invites;
+  const due = await db().select({ code: invites.code, uuid: invites.waitlistUuid }).from(invites)
+    .where(and(isNotNull(invites.waitlistUuid), isNotNull(invites.emailedAt), isNull(invites.offboardedAt)));
+  if (!due.length) return;
+  await offboardSignups({ ...wl, uuids: due.map((d) => d.uuid!) });
+  await db().update(invites).set({ offboardedAt: new Date() }).where(inArray(invites.code, due.map((d) => d.code)));
+}
+
+/**
+ * Creates one invite per person (an address already invited is skipped, also by a concurrent
+ * call), emails each, then takes them off the waitlist. An email or offboarding that fails stays
+ * pending, and the scheduler finishes it. Returns how many were invited and how many emails failed.
+ */
+export async function inviteFromWaitlist(people: { email: string; uuid: string }[]) {
+  const invites = schema.invites;
+  let invited = 0, failed = 0;
+  for (const p of people) {
+    const [invite] = await db().insert(invites)
+      .values({ code: newInviteCode(), note: `Waitlist: ${p.email}`, email: p.email, waitlistUuid: p.uuid, emailPending: true })
+      .onConflictDoNothing({ target: invites.email }).returning();
+    if (!invite) continue;
+    invited++;
+    await deliverInvite(invite).catch((error) => { console.error(error); failed++; });
+  }
+  await offboardInvited().catch((error) => console.error(error));
+  return { invited, failed };
+}
+
+/** From the scheduler: invite emails not sent yet, and invited people not yet offboarded. */
+export async function retryInvites() {
+  if (!emailEnabled()) return;
+  const pending = await db().select().from(schema.invites).where(eq(schema.invites.emailPending, true));
+  for (const invite of pending) await deliverInvite(invite).catch((error) => console.error(error));
+  await offboardInvited().catch((error) => console.error(error));
 }
