@@ -449,6 +449,18 @@ test('edge: low disk refuses a PUT that would not fit, never the completion that
   e.close();
 });
 
+test('edge: parallel uploads cannot all pass the disk check while their keys are looked up', async () => {
+  // A slow key lookup: both uploads pass the first disk check before either is counted.
+  const slow = { ledger: createLedger(), get: async () => { await new Promise((r) => setTimeout(r, 50)); return active({ remainingBytes: 1e9 }); } };
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end()); }, active(),
+    { keys: slow, minFreeBytes: 100, freeBytes: async () => 200 });
+  const put = (n) => fetch(`${e.url}/b/k${n}`, { method: 'PUT', body: 'x'.repeat(80), headers: e.auth });
+  try {
+    const statuses = (await Promise.all([put(1), put(2)])).map((r) => r.status).sort();
+    assert.deepEqual(statuses, [200, 503]);
+  } finally { e.close(); }
+});
+
 test('edge: server-side copies are refused', async () => {
   let hits = 0;
   const e = await edgeWith((_req, res) => { hits++; res.end(); });

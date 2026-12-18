@@ -144,11 +144,12 @@ export function createEdge({ keys, activity, signedByHolder, upstreamPort, tempD
     // state and reserving quota, or a measurement acknowledged in between would pair an old
     // allowance with a cleared ledger.
     // Only a PUT brings data to the disk; completing a multipart upload frees it, so it is never
-    // refused here. Uploads still arriving count against the space left.
-    if (req.method === 'PUT' && minFreeBytes
-      && await freeBytes().catch(() => Infinity) - inFlightBytes - (declaredLength(req.headers) ?? 0) < minFreeBytes) {
-      return sendError(req, res, refuse(503, 'SlowDown', 'Harbor is temporarily out of upload working space. Retry shortly.'));
-    }
+    // refused here. Uploads still arriving count against the space left: checked here, and again
+    // with no await before the upload is counted, as others may have started during the lookup.
+    const diskOut = refuse(503, 'SlowDown', 'Harbor is temporarily out of upload working space. Retry shortly.');
+    const free = req.method === 'PUT' && minFreeBytes ? await freeBytes().catch(() => Infinity) : Infinity;
+    const noRoom = () => free - inFlightBytes - (declaredLength(req.headers) ?? 0) < minFreeBytes;
+    if (noRoom()) return sendError(req, res, diskOut);
     const id = accessKeyId(req.headers, url);
     let state = null;
     if (id) {
@@ -177,6 +178,7 @@ export function createEdge({ keys, activity, signedByHolder, upstreamPort, tempD
       return;
     }
     if ((inFlight.get(id) ?? 0) >= MAX_CONCURRENT_PER_KEY) return sendError(req, res, refuse(503, 'SlowDown', 'Too many concurrent requests for this access key.'));
+    if (noRoom()) return sendError(req, res, diskOut);
     if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();
 
     const length = req.method === 'PUT' ? declaredLength(req.headers) : 0;
