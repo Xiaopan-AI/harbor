@@ -97,3 +97,24 @@ export function refundPlan(invoices: PaidInvoice[], mode: RefundMode, endedAt = 
 }
 
 export const planTotal = (plan: RefundLine[]) => plan.reduce((sum, l) => sum + l.cents, 0);
+
+/**
+ * What confirming "add a block, making `target`" does, given Stripe's current quantity:
+ * done (a repeat of a change already made), changed (the plan moved since the price was shown),
+ * over_limit, free (re-adding a block removed earlier this period, which is already paid for)
+ * or charge.
+ */
+export function addBlockStep(s: { quantity: number; pending: boolean; target: number; held: { blocks: number; until: Date | null }; maxBlocks: number | null }, now = new Date()) {
+  if (s.quantity >= s.target && !s.pending) return 'done';
+  const blocks = s.quantity + 1;
+  if (blocks !== s.target) return 'changed';
+  if (Math.max(blocks, s.held.blocks) > maxBlocksFor(s.maxBlocks)) return 'over_limit';
+  return s.held.until && s.held.until > now && s.held.blocks >= blocks ? 'free' : 'charge';
+}
+
+/** What confirming "remove a block, from `from`" does, given Stripe's current quantity. */
+export function removeBlockStep(quantity: number, from: number) {
+  if (quantity === from - 1) return 'done'; // this removal already went through
+  if (quantity !== from) return 'changed';
+  return quantity <= MIN_PAID_BLOCKS ? 'too_small' : 'remove';
+}

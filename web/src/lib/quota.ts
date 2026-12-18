@@ -7,7 +7,7 @@ export const MAX_KEYS_PER_USER = 100;
 export const quotaBytes = (blocks: number) => (blocks > 0 ? blocks * BLOCK_BYTES : FREE_BYTES);
 
 export type KeyRow = { readOnly: boolean; expiresAt: Date | null; revokedAt: Date | null };
-export type OwnerRow = { tenant: string | null; blocks: number; suspendedAt: Date | null; readOnlySince: Date | null; usedBytes: number };
+export type OwnerRow = { tenant: string | null; blocks: number; usedBytes: number };
 export type KeyState = { status: 'active' | 'revoked' | 'expired' | 'suspended'; readOnly: boolean; tenant: string | null; writable: boolean; remainingBytes: number };
 
 export function keyState(key: KeyRow, owner: OwnerRow, now = new Date()): KeyState {
@@ -15,11 +15,12 @@ export function keyState(key: KeyRow, owner: OwnerRow, now = new Date()): KeySta
   let status: KeyState['status'] = 'active';
   if (key.revokedAt) status = 'revoked';
   else if (key.expiresAt && key.expiresAt <= now) status = 'expired';
-  else if (owner.suspendedAt || !owner.tenant) status = 'suspended';
-  return { status, readOnly: key.readOnly, tenant: owner.tenant, remainingBytes,
-    // readOnlySince: payment lapsed past the grace period; reads and deletes still work.
-    writable: remainingBytes > 0 && !owner.readOnlySince };
+  else if (!owner.tenant) status = 'suspended';
+  return { status, readOnly: key.readOnly, tenant: owner.tenant, remainingBytes, writable: remainingBytes > 0 };
 }
+
+/** A date as YYYY-MM-DD (UTC), or `empty` when there is none. */
+export const day = (d: Date | null, empty = '—') => (d ? d.toISOString().slice(0, 10) : empty);
 
 export function formatBytes(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];

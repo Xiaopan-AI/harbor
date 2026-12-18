@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { entitledBlocks, maxBlocksFor, syncedHold, monthlyCents, planTotal, refundPlan, withinWithdrawal, type PaidInvoice } from '../src/lib/plans.ts';
+import { addBlockStep, entitledBlocks, maxBlocksFor, removeBlockStep, syncedHold, monthlyCents, planTotal, refundPlan, withinWithdrawal, type PaidInvoice } from '../src/lib/plans.ts';
 
 const day = 86_400;
 const at = (s: number) => new Date(s * 1000);
@@ -87,4 +87,28 @@ test('syncedHold: a recorded removal restores a hold that was rolled back', () =
   // A record whose removal never reached Stripe holds what is still paid for, so storage is unchanged.
   const held = syncedHold(none, { keepBlocks: 4, periodEnd: end }, now);
   assert.equal(entitledBlocks({ status: 'active', quantity: 4, ...held }, now), 4);
+});
+
+test('adding a block: repeats, stale prices, the limit, and blocks already paid for', () => {
+  const now = new Date('2026-12-15T00:00:00Z'), later = new Date('2027-01-01T00:00:00Z'), earlier = new Date('2026-12-01T00:00:00Z');
+  const step = (over: Partial<Parameters<typeof addBlockStep>[0]>) =>
+    addBlockStep({ quantity: 2, pending: false, target: 3, held: { blocks: 0, until: null }, maxBlocks: null, ...over }, now);
+  assert.equal(step({}), 'charge');
+  assert.equal(step({ quantity: 3 }), 'done');                 // a repeat after the change went through
+  assert.equal(step({ quantity: 3, pending: true }), 'changed'); // the earlier change still waits for payment
+  assert.equal(step({ quantity: 1 }), 'changed');              // the plan moved since the price was shown
+  assert.equal(step({ quantity: 4, target: 5 }), 'over_limit');
+  assert.equal(step({ quantity: 4, target: 5, maxBlocks: 8 }), 'charge');
+  assert.equal(step({ held: { blocks: 3, until: later } }), 'free');   // removed earlier this period
+  assert.equal(step({ held: { blocks: 3, until: earlier } }), 'charge'); // that period is over
+  assert.equal(step({ held: { blocks: 2, until: later } }), 'charge');   // fewer held than wanted
+  assert.equal(step({ quantity: 3, target: 4, held: { blocks: 5, until: later } }), 'over_limit'); // the hold counts toward the limit
+});
+
+test('removing a block: repeats, stale forms, and the smallest paid plan', () => {
+  assert.equal(removeBlockStep(3, 3), 'remove');
+  assert.equal(removeBlockStep(2, 3), 'done');
+  assert.equal(removeBlockStep(4, 3), 'changed');
+  assert.equal(removeBlockStep(1, 3), 'changed');
+  assert.equal(removeBlockStep(2, 2), 'too_small');
 });

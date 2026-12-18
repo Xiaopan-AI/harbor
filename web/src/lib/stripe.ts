@@ -6,7 +6,7 @@ import { db, schema } from '@/db';
 import { env } from './env';
 import { invalidate } from './gateway';
 import { checkUsageWarning } from './notify';
-import { entitledBlocks, LIVE_STATUSES, maxBlocksFor, MIN_PAID_BLOCKS, refundPlan, syncedHold, type PaidInvoice, type RefundLine, type RefundMode } from './plans';
+import { addBlockStep, entitledBlocks, LIVE_STATUSES, MIN_PAID_BLOCKS, refundPlan, removeBlockStep, syncedHold, type PaidInvoice, type RefundLine, type RefundMode } from './plans';
 import type { User } from './session';
 
 let client: Stripe | undefined;
@@ -54,6 +54,9 @@ type Locked<T> = { result: T; tenant: string | null };
  */
 async function withCustomer<T>(customerId: string, change?: (tx: Tx) => Promise<T>, event?: { id: string; type: string }): Promise<T | undefined> {
   const { result, tenant } = await db().transaction(async (tx): Promise<Locked<T | undefined>> => {
+    // A webhook waits a few seconds at most, then fails and is sent again by Stripe: the several
+    // webhooks of one checkout must not hold the pool's connections while a slow sync runs.
+    if (event) await tx.execute(sql`set local lock_timeout = '5s'`);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`billing:${customerId}`}))`);
     if (!change) {
       // A webhook event is marked as handled in the same transaction as its sync, so the mark and
@@ -181,10 +184,10 @@ export type AddPreview = { blocks: number; dueNowCents: number; prorationDate: n
 export async function previewAddBlock(user: User): Promise<AddPreview> {
   const { sub, item } = await liveItem(user);
   const blocks = (item.quantity ?? 0) + 1;
-  if (Math.max(blocks, user.heldBlocks) > maxBlocksFor(user.maxBlocks)) throw new Error('Over the storage limit.');
+  const step = addBlockStep({ quantity: blocks - 1, pending: false, target: blocks, held: { blocks: user.heldBlocks, until: user.heldUntil }, maxBlocks: user.maxBlocks });
+  if (step === 'over_limit') throw new Error('Over the storage limit.');
   const prorationDate = Math.floor(Date.now() / 1000);
-  // Re-adding a block removed earlier this period: it is already paid for.
-  if (user.heldUntil && user.heldUntil > new Date() && user.heldBlocks >= blocks) return { blocks, dueNowCents: 0, prorationDate, alreadyPaid: true };
+  if (step === 'free') return { blocks, dueNowCents: 0, prorationDate, alreadyPaid: true };
   const preview = await must().invoices.createPreview({ customer: idOf(sub.customer)!, subscription: sub.id,
     subscription_details: { items: [{ id: item.id, quantity: blocks }], proration_behavior: 'always_invoice', proration_date: prorationDate } });
   return { blocks, dueNowCents: preview.amount_due, prorationDate, alreadyPaid: false };
@@ -205,18 +208,20 @@ export const addBlock = async (user: User, target: number, prorationDate: number
 async function addBlockLocked(tx: Tx, user: User, target: number, prorationDate: number): Promise<{ payUrl?: string }> {
   if (!user.stripeSubscriptionId) throw new Error('No subscription.');
   const current = await must().subscriptions.retrieve(user.stripeSubscriptionId);
-  if ((current.items.data[0]?.quantity ?? 0) >= target && !current.pending_update) return {}; // already done
+  const step = addBlockStep({ quantity: current.items.data[0]?.quantity ?? 0, pending: !!current.pending_update, target,
+    held: { blocks: user.heldBlocks, until: user.heldUntil }, maxBlocks: user.maxBlocks });
+  if (step === 'done') return {};
   const { sub, item } = await liveItem(user, current);
-  const blocks = (item.quantity ?? 0) + 1;
-  if (blocks !== target) throw new Error('Your plan changed in the meantime. Check the price again.');
-  if (Math.max(blocks, user.heldBlocks) > maxBlocksFor(user.maxBlocks)) throw new Error('Over the storage limit.');
+  if (step === 'changed') throw new Error('Your plan changed in the meantime. Check the price again.');
+  if (step === 'over_limit') throw new Error('Over the storage limit.');
+  const blocks = target;
   const key = `add-${sub.id}-to-${target}-${prorationDate}`;
-  const alreadyPaid = user.heldUntil && user.heldUntil > new Date() && user.heldBlocks >= blocks;
+  const alreadyPaid = step === 'free';
   const updated = alreadyPaid
     ? await must().subscriptions.update(sub.id, { items: [{ id: item.id, quantity: blocks }], proration_behavior: 'none' }, { idempotencyKey: key })
     : await must().subscriptions.update(sub.id, { items: [{ id: item.id, quantity: blocks }], proration_behavior: 'always_invoice',
       proration_date: prorationDate, payment_behavior: 'pending_if_incomplete', expand: ['latest_invoice'] }, { idempotencyKey: key });
-  await auditIn(tx, user.id, 'billing.add_block', { blocks, alreadyPaid: !!alreadyPaid, pending: !!updated.pending_update });
+  await auditIn(tx, user.id, 'billing.add_block', { blocks, alreadyPaid, pending: !!updated.pending_update });
   if (updated.pending_update) {
     const invoice = updated.latest_invoice;
     const url = typeof invoice === 'object' ? invoice?.hosted_invoice_url : null;
@@ -272,9 +277,10 @@ async function removeBlockLocked(tx: Tx, user: User, from: number, operation: st
   // can see the lower quantity without it. It never shrinks a larger hold for the same period.
   const current = user.heldUntil?.getTime() === until.getTime() ? user.heldBlocks : 0;
   const hold = () => tx.update(schema.users).set({ heldBlocks: Math.max(recorded.keepBlocks, current), heldUntil: until }).where(eq(schema.users.id, user.id));
-  if (quantity === from - 1) { await hold(); return { until }; } // this removal already went through
-  if (quantity !== from) throw new Error('Your plan changed in the meantime. Check again.');
-  if (quantity <= MIN_PAID_BLOCKS) throw new Error('500 GB is the smallest paid plan. Cancel instead to return to the free tier.');
+  const step = removeBlockStep(quantity, from);
+  if (step === 'done') { await hold(); return { until }; }
+  if (step === 'changed') throw new Error('Your plan changed in the meantime. Check again.');
+  if (step === 'too_small') throw new Error('500 GB is the smallest paid plan. Cancel instead to return to the free tier.');
   await hold();
   try {
     await must().subscriptions.update(sub.id, { items: [{ id: item.id, quantity: quantity - 1 }], proration_behavior: 'none' },

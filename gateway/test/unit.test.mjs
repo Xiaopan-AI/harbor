@@ -106,10 +106,6 @@ test('edge decisions', () => {
   assert.equal(code(request('PUT', '/b/k', { 'content-length': 'abc' }), ID, active()), 'MissingContentLength');
   assert.equal(declaredLength({}), 0); // no body at all, e.g. creating a bucket
   assert.equal(declaredLength({ 'content-length': '7', 'x-amz-decoded-content-length': '5' }), 7);
-  // presigned lifetime
-  assert.equal(code(request('GET', '/b/k?X-Amz-Expires=604800'), ID, active()), null);
-  assert.equal(code(request('GET', '/b/k?X-Amz-Expires=604801'), ID, active()), 'AuthorizationQueryParametersError');
-  assert.equal(code(request('GET', '/b/k?X-Amz-Expires=abc'), ID, active()), 'AuthorizationQueryParametersError');
 });
 
 test('key cache: caches, strips wrapped secrets, invalidates, fails on web errors', async () => {

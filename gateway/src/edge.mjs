@@ -4,7 +4,6 @@ import http from 'node:http';
 import { statfs } from 'node:fs/promises';
 import { ACCESS_KEY_ID } from './crypto.mjs';
 
-export const MAX_PRESIGN_SECONDS = 7 * 24 * 3600;
 const MAX_CONCURRENT_PER_KEY = 32;
 const COMPLETE_REPLAY_MS = 10 * 60_000;
 
@@ -52,10 +51,6 @@ export function storesObject(method, url) {
 export function decide({ method, headers, url }, id, state, pendingBytes = 0) {
   if (!id) return refuse(403, 'AccessDenied', 'Requests must be signed with a Harbor access key.');
   if (!state || state.status !== 'active') return refuse(403, 'InvalidAccessKeyId', 'The access key does not exist or has been revoked.');
-  const expires = url.searchParams.get('X-Amz-Expires');
-  if (expires !== null && !(Number(expires) <= MAX_PRESIGN_SECONDS)) {
-    return refuse(400, 'AuthorizationQueryParametersError', 'Presigned URLs may be valid for at most 7 days.');
-  }
   const write = ['PUT', 'POST', 'DELETE', 'PATCH'].includes(method);
   if (write && state.readOnly) return refuse(403, 'AccessDenied', 'This access key is read only.');
   // The only POSTs let through are starting or completing a multipart upload and batch delete.

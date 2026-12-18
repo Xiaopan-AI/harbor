@@ -120,7 +120,7 @@ Set `SUPERADMIN_ACCOUNT` to the administrator's email. Signed in with that verif
 
 - **Usage:** for capacity planning. Space stored against space allotted (1 GB per free account, the paid blocks for paying ones), for free accounts, paying accounts and all together, with per-account averages and the share in use. Counts accounts with a redeemed invite; those still waiting for one are counted separately. Stored sizes are each account's latest measurement.
 - **Pending reviews:** requests to grow past 1 TB. Approving raises that account's limit; the customer then adds the storage as usual.
-- **Customers:** subscription state per account, and a refund that cancels the subscription at once and refunds either the unused time or the whole current period, through Stripe credit notes.
+- **Customers:** every account, newest first (the newest 200; search by email to reach the rest), with subscription state per account, and a refund that cancels the subscription at once and refunds either the unused time or the whole current period, through Stripe credit notes.
 - **Invite codes:** create codes with a note and see which were redeemed.
 - **Discount codes:** create Stripe coupons with a customer-facing code (percent or euro amount; first bill, a number of months, or forever; optional use limit and expiry), and turn codes off.
 

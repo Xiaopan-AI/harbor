@@ -182,9 +182,15 @@ test('quota: oversize uploads are refused; a full account can still read and del
   assert.equal((await s3call('HBRA2AAAAAAAAAAAAAAA', 'DELETE', '/backups/old.sql')).status, 204);
 });
 
-test('presigned URLs longer than 7 days are refused', async () => {
-  const response = await fetch(`${s3}/backups/dump.sql?X-Amz-Credential=HBRA1AAAAAAAAAAAAAAA%2F20261215%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Expires=700000`);
-  assert.equal(response.status, 400);
+test('presigned URLs longer than 7 days are refused (by rclone)', async () => {
+  // rclone checks the lifetime before the signature, so a made-up signature is enough to reach it.
+  const amzDate = new Date().toISOString().replace(/[-:]|\.\d{3}/g, '');
+  const query = new URLSearchParams({ 'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
+    'X-Amz-Credential': `HBRA1AAAAAAAAAAAAAAA/${amzDate.slice(0, 8)}/us-east-1/s3/aws4_request`,
+    'X-Amz-Date': amzDate, 'X-Amz-Expires': '700000', 'X-Amz-SignedHeaders': 'host', 'X-Amz-Signature': '0'.repeat(64) });
+  const response = await fetch(`${s3}/backups/dump.sql?${query}`);
+  assert.equal(response.status, 403);
+  assert.match(await response.text(), /604800 seconds/);
 });
 
 test('usage reports per-bucket size and object count', async () => {
