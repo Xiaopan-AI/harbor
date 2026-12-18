@@ -21,10 +21,17 @@ const schema = z.object({
   STRIPE_WEBHOOK_SECRET: z.string().startsWith('whsec_').optional(),
   STRIPE_PRICE_ID: z.string().startsWith('price_').optional(),
   STRIPE_PORTAL_CONFIGURATION: z.string().startsWith('bpc_').optional(),
+  // getwaitlist.com waitlist shown on the landing page when set; unset or empty hides it.
+  WAITLIST_ID: z.string().trim().regex(/^\d*$/).transform((s) => (s ? Number(s) : undefined)).optional(),
+  // Email through resend.com. Without RESEND_API_KEY no email is sent; EMAIL_FROM is then ignored.
+  RESEND_API_KEY: z.string().startsWith('re_').optional(),
+  EMAIL_FROM: z.string().min(3).optional(), // e.g. harbr.one <noreply@harbr.one>, on a domain verified in Resend
   // The signed-in account with this verified email address sees the admin panel.
   SUPERADMIN_ACCOUNT: z.email().optional(),
 }).refine((e) => !e.STRIPE_SECRET_KEY || (e.STRIPE_WEBHOOK_SECRET && e.STRIPE_PRICE_ID), {
   message: 'STRIPE_WEBHOOK_SECRET and STRIPE_PRICE_ID are required with STRIPE_SECRET_KEY', path: ['STRIPE_SECRET_KEY'],
+}).refine((e) => !e.RESEND_API_KEY || e.EMAIL_FROM, {
+  message: 'EMAIL_FROM is required with RESEND_API_KEY', path: ['EMAIL_FROM'],
 });
 
 let parsed: z.infer<typeof schema> | undefined;

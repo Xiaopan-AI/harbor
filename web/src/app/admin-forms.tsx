@@ -1,6 +1,7 @@
 'use client';
 import { useActionState, useState } from 'react';
-import { createCouponAction, createInvitesAction, refundAction, type AdminState } from './admin-actions';
+import { createCouponAction, createInvitesAction, refundAction, saveEmailCopyAction, type AdminState } from './admin-actions';
+import { COPY_MAX, type EmailCopy, type EmailKind } from '@/lib/storage-emails';
 import { formatEuros } from '@/lib/plans';
 
 const none: AdminState = {};
@@ -87,6 +88,33 @@ export function CouponMaker() {
           <input id="coupon-expires" name="expires" type="date" />
         </label>
         <button className="btn primary" type="submit" disabled={pending}>Create</button>
+      </div>
+      <Message state={state} />
+    </form>
+  );
+}
+
+/** The wording of one automatic email. The layout, usage bar and links stay as they are in code. */
+export function EmailCopyEditor({ kind, copy, customized }: { kind: EmailKind; copy: EmailCopy; customized: boolean }) {
+  const [state, action, pending] = useActionState(saveEmailCopyAction, none);
+  const id = (f: string) => `email-${kind}-${f}`;
+  return (
+    // Keyed by the saved words, so the fields show them again after a save or a reset.
+    <form key={JSON.stringify(copy)} action={action} className="stack">
+      <input type="hidden" name="kind" value={kind} />
+      <label htmlFor={id('subject')}>Subject<input id={id('subject')} name="subject" defaultValue={copy.subject} maxLength={COPY_MAX.subject} required /></label>
+      <label htmlFor={id('heading')}>Heading<input id={id('heading')} name="heading" defaultValue={copy.heading} maxLength={COPY_MAX.heading} required /></label>
+      <label htmlFor={id('body')}>Text, a blank line between paragraphs
+        <textarea id={id('body')} name="body" defaultValue={copy.body} maxLength={COPY_MAX.body} rows={5} required />
+      </label>
+      <div className="form-grid">
+        <label htmlFor={id('button')}>Button<input id={id('button')} name="button" defaultValue={copy.button} maxLength={COPY_MAX.button} required /></label>
+      </div>
+      <label htmlFor={id('footer')}>Why they get it, under the email<textarea id={id('footer')} name="footer" defaultValue={copy.footer} maxLength={COPY_MAX.footer} rows={2} required /></label>
+      <div className="row">
+        <button className="btn primary" type="submit" disabled={pending}>Save</button>
+        <a className="btn" href={`/admin/emails/${kind}`} target="_blank" rel="noopener">Preview saved version</a>
+        {customized && <button className="linkish" type="submit" name="reset" value="1" disabled={pending} formNoValidate>Back to default wording</button>}
       </div>
       <Message state={state} />
     </form>

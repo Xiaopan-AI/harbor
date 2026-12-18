@@ -3,6 +3,7 @@ import { and, eq, isNull, lt, or } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import type { BucketUsage } from '@/db/schema';
 import { env } from './env';
+import { checkUsageWarning } from './notify';
 
 type Tenant = { id: string; tenant: string; wrappedPassword: string; wrappedPassword2: string };
 
@@ -53,5 +54,7 @@ export async function refreshUsage(t: Tenant) {
     throw error;
   }
   await finished();
+  // An email that cannot be sent must not fail the measurement; the next one tries again.
+  await checkUsageWarning(t.id).catch((error) => console.error(error));
   return usage;
 }

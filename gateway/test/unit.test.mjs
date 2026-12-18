@@ -8,8 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigError, loadConfig } from '../src/config.mjs';
 import { tokenEquals, unwrap, wrap } from '../src/crypto.mjs';
-import { accessKeyId, bodyCap, createEdge, decide, declaredLength } from '../src/edge.mjs';
-import { createActivity, createKeyCache, createLedger } from '../src/keys.mjs';
+import { accessKeyId, bodyCap, createEdge, decide, declaredLength, storesObject } from '../src/edge.mjs';
+import { createActivity, createKeyCache, createLedger, createSignatureCheck } from '../src/keys.mjs';
+import { verifySigV4 } from '../src/sigv4.mjs';
+import { setImmediate as tick } from 'node:timers/promises';
 import { rcloneEnv, serveArgs } from '../src/rclone.mjs';
 
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048,
@@ -135,13 +137,28 @@ test('activity: batches, and keeps the batch when the web app is down', async ()
   assert.ok(sent[0].keys[ID]);
 });
 
+test('activity: an upload that worked and then one refused both reach the web app, in that order', async () => {
+  const sent = []; let ok = false;
+  const fetchImpl = async (_url, init) => { if (ok) sent.push(JSON.parse(init.body)); return { ok }; };
+  const activity = createActivity({ webUrl: 'http://web', token: 't', intervalMs: 3_600_000, fetchImpl });
+  const A = 'u_aaaaaaaaaaaaaaaa', B = 'u_bbbbbbbbbbbbbbbb', C = 'u_cccccccccccccccc';
+  activity.stored(A); activity.full(A); // worked, then refused: re-arm, then email
+  activity.full(B); activity.stored(B); // refused, then worked: nothing to email
+  activity.full(C);
+  await activity.flush();               // web app down: all of it is kept
+  activity.stored(C);                   // C worked since the failed batch: its refusal is out of date
+  ok = true; await activity.stop();
+  assert.deepEqual(sent[0].stored.sort(), [A, B, C]);
+  assert.deepEqual(sent[0].full, [A]);
+});
+
 // Edge against a fake upstream, to exercise proxying without rclone.
 async function edgeWith(upstreamHandler, state = active(), options = {}) {
   const upstream = http.createServer(upstreamHandler);
   await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
-  const marks = { used: [], wrote: [] };
+  const marks = { used: [], wrote: [], full: [], stored: [] };
   const keys = createKeyCache({ webUrl: 'http://web', token: 't', fetchImpl: async (url) => ({ status: 200, json: async () => ({ ...(typeof state === 'function' ? state(url) : state) }) }) });
-  const edge = createEdge({ keys, ...options, activity: { used: (k) => marks.used.push(k), wrote: (t) => marks.wrote.push(t) },
+  const edge = createEdge({ keys, ...options, activity: { used: (k) => marks.used.push(k), wrote: (t) => marks.wrote.push(t), full: (t) => marks.full.push(t), stored: (t) => marks.stored.push(t) },
     upstreamPort: upstream.address().port, tempDir: dir });
   await new Promise((r) => edge.listen(0, '127.0.0.1', r));
   const authFor = (id) => ({ authorization: `AWS4-HMAC-SHA256 Credential=${id}/20261215/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=ab` });
@@ -159,6 +176,109 @@ test('edge: forwards allowed requests unchanged and records activity', async () 
   assert.equal(seen.headers.host, new URL(e.url).host); // Host is signed: it must reach rclone as sent
   assert.deepEqual(e.marks.wrote, ['u_aaaaaaaaaaaaaaaa']);
   e.close();
+});
+
+test('decide: only a refusal for lack of space is marked full', () => {
+  const flag = (...args) => decide(...args)?.full ?? false;
+  assert.equal(flag(request('PUT', '/b/k', { 'content-length': '1001' }), ID, active()), true);
+  assert.equal(flag(request('PUT', '/b/k', { 'content-length': '1' }), ID, active({ writable: false, remainingBytes: 0 })), true);
+  assert.equal(flag(request('POST', '/b/k?uploads'), ID, active(), 1000), true);
+  // suspended or unpaid with space left: refused, but the account is not full
+  assert.equal(flag(request('PUT', '/b/k', { 'content-length': '1' }), ID, active({ writable: false })), false);
+  assert.equal(flag(request('PUT', '/b/k'), ID, active({ readOnly: true })), false);
+});
+
+test('edge: reports a tenant full on a refused upload and stored on a successful one', async () => {
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end()); }, active({ remainingBytes: 10 }), { signedByHolder: async () => true });
+  assert.equal((await fetch(`${e.url}/b/big`, { method: 'PUT', body: 'x'.repeat(20), headers: e.auth })).status, 403);
+  await tick();
+  assert.deepEqual(e.marks.full, ['u_aaaaaaaaaaaaaaaa']);
+  assert.equal((await fetch(`${e.url}/b/small`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
+  assert.equal((await fetch(`${e.url}/b/small`, { method: 'DELETE', headers: e.auth })).status, 200);
+  assert.equal((await fetch(`${e.url}/b?delete`, { method: 'POST', body: '<Delete/>', headers: e.auth })).status, 200);
+  assert.equal((await fetch(`${e.url}/b/k?uploads`, { method: 'POST', headers: e.auth })).status, 200);
+  assert.deepEqual(e.marks.stored, ['u_aaaaaaaaaaaaaaaa'], 'deletes and starting a multipart upload are not uploads');
+  e.close();
+});
+
+test('edge: a refusal not signed by the key holder is not reported full', async () => {
+  const seen = [];
+  const e = await edgeWith(() => assert.fail('a refused upload must not reach rclone'), active({ remainingBytes: 10 }),
+    { signedByHolder: async (id, request) => { seen.push([id, request.method, request.rawUrl]); return false; } });
+  assert.equal((await fetch(`${e.url}/b/big?x=1`, { method: 'PUT', body: 'x'.repeat(20), headers: e.auth })).status, 403);
+  await tick();
+  assert.deepEqual(seen, [[ID, 'PUT', '/b/big?x=1']]);
+  assert.deepEqual(e.marks.full, []);
+  e.close();
+});
+
+test('edge: a refusal confirmed after a later upload worked is not reported full', async () => {
+  let release;
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end()); }, active({ remainingBytes: 10 }),
+    { signedByHolder: () => new Promise((r) => { release = r; }) });
+  assert.equal((await fetch(`${e.url}/b/big`, { method: 'PUT', body: 'x'.repeat(20), headers: e.auth })).status, 403);
+  assert.equal((await fetch(`${e.url}/b/small`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
+  release(true);
+  await tick();
+  assert.deepEqual(e.marks.stored, ['u_aaaaaaaaaaaaaaaa']);
+  assert.deepEqual(e.marks.full, []);
+  e.close();
+});
+
+const AWS_SECRET = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', AWS_NOW = Date.UTC(2013, 4, 24, 0, 1);
+const awsGet = (over = {}) => ({ method: 'GET', rawUrl: '/test.txt', headers: {
+  host: 'examplebucket.s3.amazonaws.com', range: 'bytes=0-9', 'x-amz-date': '20130524T000000Z',
+  'x-amz-content-sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+  authorization: 'AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request,SignedHeaders=host;range;x-amz-content-sha256;x-amz-date,Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41', ...over } });
+
+test('verifySigV4: accepts AWS\'s published examples', () => {
+  assert.equal(verifySigV4(awsGet(), AWS_SECRET, AWS_NOW), true);
+  assert.equal(verifySigV4({ method: 'PUT', rawUrl: '/test$file.text', headers: {
+    host: 'examplebucket.s3.amazonaws.com', date: 'Fri, 24 May 2013 00:00:00 GMT', 'x-amz-storage-class': 'REDUCED_REDUNDANCY',
+    'x-amz-content-sha256': '44ce7dd67c959e0d3524ffac1771dfbba87d2b6b4b4e99e42034a8b803f8b072', 'x-amz-date': '20130524T000000Z',
+    authorization: 'AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request,SignedHeaders=date;host;x-amz-content-sha256;x-amz-date;x-amz-storage-class,Signature=98ad721746da40c64f1a55b78f14c238d841ea1380cd77a1b5971af0ece108bd' } }, AWS_SECRET, AWS_NOW), true);
+  assert.equal(verifySigV4({ method: 'GET', headers: { host: 'examplebucket.s3.amazonaws.com' },
+    rawUrl: '/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404' }, AWS_SECRET, AWS_NOW), true);
+});
+
+test('verifySigV4: refuses a wrong secret, a changed request, a forged or stale signature', () => {
+  assert.equal(verifySigV4(awsGet(), 'not-the-secret', AWS_NOW), false);
+  assert.equal(verifySigV4({ ...awsGet(), rawUrl: '/other.txt' }, AWS_SECRET, AWS_NOW), false);
+  assert.equal(verifySigV4(awsGet({ range: 'bytes=0-99' }), AWS_SECRET, AWS_NOW), false);
+  assert.equal(verifySigV4(awsGet({ authorization: `AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=${'a'.repeat(64)}` }), AWS_SECRET, AWS_NOW), false);
+  assert.equal(verifySigV4(awsGet({ authorization: undefined }), AWS_SECRET, AWS_NOW), false);
+  assert.equal(verifySigV4(awsGet(), AWS_SECRET, AWS_NOW + 20 * 60 * 1000), false, 'more than 15 minutes old');
+});
+
+test('signature check: fetches the secret, and checks a key at most once per gap', async () => {
+  let t = AWS_NOW, lookups = 0;
+  const check = createSignatureCheck({ webUrl: 'http://web', token: 't', privateKey, now: () => t,
+    fetchImpl: async () => { lookups++; return { status: 200, json: async () => ({ wrappedSecret: wrap(publicKey, AWS_SECRET) }) }; } });
+  assert.equal(await check('AKIAIOSFODNN7EXAMPLE', awsGet()), true);
+  assert.equal(await check('AKIAIOSFODNN7EXAMPLE', awsGet()), false, 'checked again too soon');
+  t += 10_000;
+  assert.equal(await check('AKIAIOSFODNN7EXAMPLE', awsGet()), true);
+  assert.equal(lookups, 2);
+});
+
+test('edge: a multipart completion that fails inside a 200 is not an upload that worked', async () => {
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end('<Error><Code>InvalidPart</Code></Error>')); });
+  assert.equal((await fetch(`${e.url}/b/big?uploadId=u9`, { method: 'POST', body: '<x/>', headers: e.auth })).status, 200);
+  assert.deepEqual(e.marks.stored, []);
+  e.close();
+});
+
+test('storesObject: only object and part uploads, and multipart completions', () => {
+  const u = (path) => new URL(`http://x${path}`);
+  assert.equal(storesObject('PUT', u('/b/k')), true);
+  assert.equal(storesObject('PUT', u('/b/k?partNumber=1&uploadId=u')), true);
+  assert.equal(storesObject('PUT', u('/b/k?X-Amz-Signature=s')), true);
+  assert.equal(storesObject('POST', u('/b/k?uploadId=u')), true);
+  assert.equal(storesObject('PUT', u('/b')), false, 'creating a bucket');
+  assert.equal(storesObject('PUT', u('/b/')), false);
+  assert.equal(storesObject('PUT', u('/b/k?tagging')), false);
+  assert.equal(storesObject('POST', u('/b?delete')), false);
+  assert.equal(storesObject('POST', u('/b/k?uploads')), false);
 });
 
 test('edge: refusals never reach the upstream', async () => {

@@ -5,6 +5,7 @@ import { and, eq, isNull, max, sql } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { env } from './env';
 import { invalidate } from './gateway';
+import { checkUsageWarning } from './notify';
 import { entitledBlocks, LIVE_STATUSES, maxBlocksFor, MIN_PAID_BLOCKS, refundPlan, syncedHold, type PaidInvoice, type RefundLine, type RefundMode } from './plans';
 import type { User } from './session';
 
@@ -71,7 +72,12 @@ async function withCustomer<T>(customerId: string, change?: (tx: Tx) => Promise<
       return { result, tenant: null };
     }
   });
-  if (tenant) await invalidate({ tenant }).catch(() => {}); // the gateway also refreshes on its own
+  if (tenant) {
+    await invalidate({ tenant }).catch(() => {}); // the gateway also refreshes on its own
+    // A new quota moves the used share: a warning re-arms (or is due) without waiting for a write.
+    const [owner] = await db().select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.tenant, tenant));
+    if (owner) await checkUsageWarning(owner.id).catch((error) => console.error(error));
+  }
   return result;
 }
 

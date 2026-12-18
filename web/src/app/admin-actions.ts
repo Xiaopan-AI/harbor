@@ -7,6 +7,7 @@ import { newInviteCode } from '@/lib/ids';
 import { audit } from '@/lib/internal';
 import { planTotal } from '@/lib/plans';
 import { requireAdmin } from '@/lib/session';
+import { COPY_FIELDS, COPY_MAX, EMAIL_KINDS, isEmailKind, type EmailCopy } from '@/lib/storage-emails';
 import { cancelAndRefund, previewRefund, stripe } from '@/lib/stripe';
 
 export type AdminState = { error?: string; done?: string; codes?: string[]; refundCents?: number };
@@ -96,4 +97,31 @@ export async function deactivateCodeAction(form: FormData) {
   await client.promotionCodes.update(id, { active: false });
   await audit(admin.id, 'admin.deactivate_code', { id });
   revalidatePath('/admin');
+}
+
+/** Saves the wording of one automatic email, or with "reset" goes back to the default in code. */
+export async function saveEmailCopyAction(_: AdminState, form: FormData): Promise<AdminState> {
+  const admin = await requireAdmin();
+  const kind = String(form.get('kind') ?? '');
+  if (!isEmailKind(kind)) return { error: 'Unknown email.' };
+  const t = schema.emailTemplates;
+  if (form.get('reset')) {
+    await db().delete(t).where(eq(t.kind, kind));
+    await audit(admin.id, 'email.reset', { kind });
+    revalidatePath('/admin');
+    return { done: 'Back to the default wording.' };
+  }
+  const copy = {} as EmailCopy;
+  for (const field of COPY_FIELDS) {
+    const value = String(form.get(field) ?? '').replace(/\r\n/g, '\n').trim();
+    if (!value) return { error: `The ${field} cannot be empty.` };
+    if (value.length > COPY_MAX[field]) return { error: `The ${field} can be at most ${COPY_MAX[field]} characters.` };
+    copy[field] = field === 'body' ? value : value.replace(/\s+/g, ' ');
+  }
+  const same = COPY_FIELDS.every((f) => copy[f] === EMAIL_KINDS[kind].defaults[f]);
+  if (same) await db().delete(t).where(eq(t.kind, kind)); // identical to the default: keep following it
+  else await db().insert(t).values({ kind, ...copy }).onConflictDoUpdate({ target: t.kind, set: { ...copy, updatedAt: new Date() } });
+  await audit(admin.id, 'email.edit', { kind });
+  revalidatePath('/admin');
+  return { done: 'Saved. The next email of this kind uses it.' };
 }

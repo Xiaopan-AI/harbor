@@ -32,6 +32,16 @@ export const users = pgTable('users', {
   // A removed block stays usable until the end of the period already paid for.
   heldBlocks: integer('held_blocks').notNull().default(0),
   heldUntil: at('held_until'),
+  // Storage emails. A warning when usage passes usageWarnPercent (null: never), sent again only after
+  // usage has dropped 10 points below it. A "full" email on a refused upload, sent again only after
+  // an upload has worked since, and at most once a day. *WarnedAt is when one was claimed, and names
+  // it to Resend; *Pending stays true until it is sent, and the scheduler sends it again until then.
+  usageWarnPercent: integer('usage_warn_percent').default(80),
+  usageWarnedAt: at('usage_warned_at'),
+  usageWarnPending: boolean('usage_warn_pending').notNull().default(false),
+  fullArmed: boolean('full_armed').notNull().default(true),
+  fullWarnedAt: at('full_warned_at'),
+  fullPending: boolean('full_pending').notNull().default(false),
   // Raised by an admin when a request for more than the self-service limit is approved.
   maxBlocks: integer('max_blocks'),
   createdAt: at('created_at').notNull().defaultNow(),
@@ -85,6 +95,10 @@ export const accessKeys = pgTable('access_keys', {
   readOnly: boolean('read_only').notNull().default(false),
   expiresAt: at('expires_at'),
   lastUsedAt: at('last_used_at'),
+  // The "expires soon" email: claimed at expiryWarnedAt, pending until Resend takes it. The scheduler
+  // sends pending ones again, so a failure or a restart mid-send does not lose it.
+  expiryWarnedAt: at('expiry_warned_at'),
+  expiryPending: boolean('expiry_pending').notNull().default(false),
   revokedAt: at('revoked_at'),
   createdAt: at('created_at').notNull().defaultNow(),
 }, (t) => [index('access_keys_user_idx').on(t.userId)]);
@@ -96,3 +110,14 @@ export const auditLog = pgTable('audit_log', {
   detail: jsonb('detail'),
   at: at('at').notNull().defaultNow(),
 }, (t) => [index('audit_log_user_idx').on(t.userId, t.at)]);
+
+/** Wording of the automatic emails, edited in the admin panel; a kind without a row uses the defaults in code. */
+export const emailTemplates = pgTable('email_templates', {
+  kind: text('kind').primaryKey(), // a key of EMAIL_KINDS
+  subject: text('subject').notNull(),
+  heading: text('heading').notNull(),
+  body: text('body').notNull(),
+  button: text('button').notNull(),
+  footer: text('footer').notNull(),
+  updatedAt: at('updated_at').notNull().defaultNow(),
+});

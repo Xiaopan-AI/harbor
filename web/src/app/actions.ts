@@ -8,9 +8,14 @@ import { db, schema } from '@/db';
 import { createBucket, deleteBucket, invalidate, refreshUsage } from '@/lib/gateway';
 import { isBucketName, newAccessKeyId, newCryptPassword, newSecretAccessKey, newTenantId } from '@/lib/ids';
 import { audit } from '@/lib/internal';
+import { env } from '@/lib/env';
 import { normalizeInviteCode } from '@/lib/invite-code';
 import { MAX_KEYS_PER_USER } from '@/lib/quota';
 import { logtoConfig, requireTenant, requireUser } from '@/lib/session';
+import { checkUsageWarning } from '@/lib/notify';
+import { siteUrl } from '@/lib/site';
+import { WARN_PERCENTS } from '@/lib/storage-emails';
+import { joinWaitlist, refId, type WaitlistSignup } from '@/lib/waitlist';
 import { wrap } from '@/lib/wrap';
 
 export type FormState = { error?: string; created?: { id: string; secret: string; label: string } };
@@ -101,4 +106,36 @@ export async function deleteBucketAction(_: FormState, form: FormData): Promise<
   await audit(user.id, 'bucket.delete', { name });
   revalidatePath('/dashboard');
   return {};
+}
+
+export type WaitlistState = { error?: string; email?: string; joined?: WaitlistSignup };
+
+/** The landing page's waitlist form. The waitlist ID stays here, so the form is the only way in. */
+export async function joinWaitlistAction(_: WaitlistState, form: FormData): Promise<WaitlistState> {
+  const waitlistId = env().WAITLIST_ID;
+  if (!waitlistId) return { error: 'The waitlist is closed.' };
+  const typed = String(form.get('email') ?? '').trim();
+  const email = z.email().safeParse(typed);
+  if (!email.success) return { error: 'Enter a valid email address.', email: typed };
+  // A field people never see: only bots fill it in. They are told they joined, so they do not retry.
+  if (String(form.get('hp_field') ?? '')) return { joined: { email: email.data, verified: false, place: null, referralLink: null } };
+  try {
+    return { joined: await joinWaitlist({ waitlistId, email: email.data, ref: refId(String(form.get('ref') ?? '')), siteUrl: siteUrl() }) };
+  } catch (e) {
+    console.error(e);
+    return { error: 'You could not be added just now. Try again in a minute.', email: email.data };
+  }
+}
+
+/** The storage warning threshold from the Storage page: a percentage, or "off". */
+export async function setUsageWarning(form: FormData) {
+  const user = await requireTenant();
+  const value = String(form.get('percent') ?? '');
+  const percent = value === 'off' ? null : Number(value);
+  if (percent !== null && !(WARN_PERCENTS as readonly number[]).includes(percent)) return;
+  await db().update(schema.users).set({ usageWarnPercent: percent }).where(eq(schema.users.id, user.id));
+  await audit(user.id, 'settings.usage_warning', { percent });
+  // Already past a lower threshold: the warning goes out now, not at the next upload.
+  await checkUsageWarning(user.id).catch((error) => console.error(error));
+  revalidatePath('/dashboard');
 }

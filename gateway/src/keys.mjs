@@ -1,6 +1,8 @@
 // Access-key state from the web app, cached briefly. The web app pushes invalidations
 // (revocation, quota change) through the admin listener so they apply at once.
 import { randomUUID } from 'node:crypto';
+import { unwrap } from './crypto.mjs';
+import { verifySigV4 } from './sigv4.mjs';
 
 const PUBLIC_FIELDS = ['status', 'readOnly', 'tenant', 'writable', 'remainingBytes'];
 
@@ -116,20 +118,27 @@ export function createKeyCache({ webUrl, token, ttlMs = 60_000, missTtlMs = 10_0
   };
 }
 
-// Batches "key was used" and "tenant wrote data" signals for the web app.
+// Batches "key was used" and "tenant wrote data" signals for the web app, and upload outcomes:
+// `stored`, tenants with an upload that worked; `full`, tenants whose latest upload was refused for
+// lack of space. A tenant can be in both (it worked, then was refused): the web app takes the
+// success first, so it re-arms the "storage full" email before it is sent.
 export function createActivity({ webUrl, token, intervalMs = 30_000, fetchImpl = fetch }) {
-  let keys = {}, tenants = new Set();
+  let keys = {}, tenants = new Set(), stored = new Set(), full = new Set();
   async function flush() {
-    if (!Object.keys(keys).length && !tenants.size) return;
-    const batch = { keys, tenants: [...tenants] };
-    keys = {}; tenants = new Set();
+    if (!Object.keys(keys).length && !tenants.size && !stored.size && !full.size) return;
+    const batch = { keys, tenants: [...tenants], stored: [...stored], full: [...full] };
+    keys = {}; tenants = new Set(); stored = new Set(); full = new Set();
     try {
       const response = await fetchImpl(`${webUrl}/api/internal/activity`, { method: 'POST', body: JSON.stringify(batch),
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(10_000) });
       if (!response.ok) throw new Error(String(response.status));
     } catch {
-      keys = { ...batch.keys, ...keys }; // keep for the next attempt
+      // Keep for the next attempt, which the web app also asks for when an email could not be sent.
+      keys = { ...batch.keys, ...keys };
       for (const t of batch.tenants) tenants.add(t);
+      // An upload that worked since the failed batch makes its refusal out of date.
+      for (const t of batch.full) if (!stored.has(t)) full.add(t);
+      for (const t of batch.stored) stored.add(t);
     }
   }
   const timer = setInterval(flush, intervalMs);
@@ -137,7 +146,28 @@ export function createActivity({ webUrl, token, intervalMs = 30_000, fetchImpl =
   return {
     used(accessKeyId) { keys[accessKeyId] = new Date().toISOString(); },
     wrote(tenant) { tenants.add(tenant); },
+    full(tenant) { full.add(tenant); },
+    stored(tenant) { stored.add(tenant); full.delete(tenant); },
     flush,
     stop() { clearInterval(timer); return flush(); },
+  };
+}
+
+// Checks that a request the edge refused itself was signed by the key's holder, before the refusal
+// is reported for an email: the edge reads only the access key ID, and anyone can copy that. The
+// secret is fetched for each check and not kept. At most one check per key every `gapMs`, so
+// forged refusals cannot make the gateway look secrets up without end; a real client retries.
+export function createSignatureCheck({ webUrl, token, privateKey, gapMs = 10_000, fetchImpl = fetch, now = Date.now }) {
+  const last = new Map(); // access key id -> when it was last checked
+  return async (accessKeyId, request) => {
+    const t = now();
+    for (const [id, at] of last) if (t - at >= gapMs) last.delete(id);
+    if (last.has(accessKeyId)) return false;
+    last.set(accessKeyId, t);
+    const response = await fetchImpl(`${webUrl}/api/internal/keys/${accessKeyId}`,
+      { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+    if (response.status !== 200) return false;
+    const { wrappedSecret } = await response.json();
+    return !!wrappedSecret && verifySigV4(request, unwrap(privateKey, wrappedSecret), now());
   };
 }

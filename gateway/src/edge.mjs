@@ -15,6 +15,8 @@ export function accessKeyId(headers, url) {
 }
 
 const refuse = (status, code, message) => ({ status, code, message });
+// A refusal because the upload does not fit in the space left: reported, so the owner is emailed.
+const full = (message) => ({ ...refuse(403, 'QuotaExceeded', message), full: true });
 
 // Bytes a PUT will add, for quota. Content-Length when there is one (for aws-chunked bodies it is
 // slightly above the payload size, which errs on the safe side); otherwise the declared payload
@@ -31,6 +33,16 @@ export function declaredLength(headers) {
 export const bodyCap = (headers, length) => (headers['content-length'] === undefined && length !== null ? Math.ceil(length * 1.02) + 4 * 1024 : null);
 
 // Pure decision: returns null to let the request through, or the refusal to send.
+// A request that stores object data: a PUT of an object or part, or a multipart completion. Paths
+// are path-style (/bucket/key), so a PUT to /bucket alone creates a bucket. Query parameters other
+// than the part and upload ids, or a presigned signature, name a subresource (?tagging, ?acl…).
+export function storesObject(method, url) {
+  if (!/^\/[^/]+\/./.test(url.pathname)) return false;
+  const names = [...url.searchParams.keys()];
+  if (method === 'PUT') return names.every((n) => n === 'partNumber' || n === 'uploadId' || n.startsWith('X-Amz-'));
+  return method === 'POST' && url.searchParams.has('uploadId');
+}
+
 // pendingBytes: uploads in progress plus uploads finished since the last usage measurement.
 export function decide({ method, headers, url }, id, state, pendingBytes = 0) {
   if (!id) return refuse(403, 'AccessDenied', 'Requests must be signed with a Harbor access key.');
@@ -49,14 +61,18 @@ export function decide({ method, headers, url }, id, state, pendingBytes = 0) {
   const addsData = method === 'PUT' || (method === 'POST' && !url.searchParams.has('delete'));
   // Completing a multipart upload adds nothing beyond its parts, which were already counted.
   const completes = method === 'POST' && url.searchParams.has('uploadId') && !url.searchParams.has('partNumber');
-  if (addsData && (!state.writable || (!completes && pendingBytes >= state.remainingBytes))) return refuse(403, 'QuotaExceeded', 'Storage is read only: the quota is used up or the account is suspended.');
+  if (addsData && (!state.writable || (!completes && pendingBytes >= state.remainingBytes))) {
+    const message = 'Storage is read only: the quota is used up or the account is suspended.';
+    // Not writable with space left: suspended or unpaid, which is not a full account.
+    return pendingBytes >= state.remainingBytes ? full(message) : refuse(403, 'QuotaExceeded', message);
+  }
   if (method === 'PUT') {
     // A server-side copy creates a full-size object from an empty request, so its size cannot
     // be checked or counted here.
     if (headers['x-amz-copy-source'] !== undefined) return refuse(501, 'NotImplemented', 'Server-side copy is not supported. Upload the object again instead.');
     const length = declaredLength(headers);
     if (length === null) return refuse(411, 'MissingContentLength', 'Uploads must declare their size (Content-Length or x-amz-decoded-content-length).');
-    if (length > state.remainingBytes - pendingBytes) return refuse(403, 'QuotaExceeded', 'This upload would exceed the storage quota.');
+    if (length > state.remainingBytes - pendingBytes) return full('This upload would exceed the storage quota.');
   }
   return null;
 }
@@ -69,10 +85,15 @@ function sendError(req, res, { status, code, message }) {
   req.resume(); // discard any body the client is still sending
 }
 
-export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes = 0, freeBytes }) {
+// signedByHolder(accessKeyId, request): whether a request the edge refuses itself was really signed
+// with that key; without it no refusal is reported as "full".
+export function createEdge({ keys, activity, signedByHolder, upstreamPort, tempDir, minFreeBytes = 0, freeBytes }) {
   const inFlight = new Map();  // access key id -> open requests
   const reserved = new Map();  // tenant -> bytes of uploads in progress
   const completes = new Map(); // upload -> promise of the first CompleteMultipartUpload result
+  // tenant -> count of uploads that worked: a refusal confirmed after a later success is out of date.
+  const storedCount = new Map();
+  const stored = (tenant) => { storedCount.set(tenant, (storedCount.get(tenant) ?? 0) + 1); activity.stored(tenant); };
   freeBytes ??= async () => { const s = await statfs(tempDir); return s.bavail * s.bsize; };
 
   // Forwards the request unchanged (the Host header is part of the signature).
@@ -133,7 +154,17 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
     const pending = (reserved.get(state?.tenant) ?? 0) + (state ? keys.ledger.pending(state.tenant) : 0)
       - (state && partNumber ? keys.ledger.partBytes(state.tenant, uploadKey, partNumber) : 0);
     const refusal = decide({ method: req.method, headers: req.headers, url }, id, state, pending);
-    if (refusal) return sendError(req, res, refusal);
+    if (refusal) {
+      sendError(req, res, refusal);
+      // The edge checks only the access key ID, which anyone can copy; rclone, which checks the
+      // signature, never sees a refused request. So a refusal emails the owner only when signed.
+      if (refusal.full && signedByHolder) {
+        const tenant = state.tenant, before = storedCount.get(tenant);
+        signedByHolder(id, { method: req.method, rawUrl: req.url, headers: req.headers })
+          .then((signed) => { if (signed && storedCount.get(tenant) === before) activity.full(tenant); }, (error) => console.error(`signature check failed: ${error.message}`));
+      }
+      return;
+    }
     if ((inFlight.get(id) ?? 0) >= MAX_CONCURRENT_PER_KEY) return sendError(req, res, refuse(503, 'SlowDown', 'Too many concurrent requests for this access key.'));
     if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();
 
@@ -149,6 +180,10 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
       activity.used(id);
       if (result && result.status < 300 && req.method !== 'GET' && req.method !== 'HEAD') {
         activity.wrote(tenant);
+        // Uploads work again: an object or part stored, or a multipart upload completed. Not a
+        // bucket created, a batch delete or the start of a multipart upload, which store nothing,
+        // and not a completion that failed inside its 200 response.
+        if (storesObject(req.method, url) && !result.body?.includes('<Error>')) stored(tenant);
         // Counted against the tenant until a storage measurement covers it.
         if (partNumber) keys.ledger.chargePart(tenant, uploadKey, partNumber, length);
         else if (req.method === 'PUT') keys.ledger.charge(tenant, length);

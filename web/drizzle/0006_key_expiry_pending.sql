@@ -1,0 +1,1 @@
+ALTER TABLE "access_keys" ADD COLUMN "expiry_pending" boolean DEFAULT false NOT NULL;
