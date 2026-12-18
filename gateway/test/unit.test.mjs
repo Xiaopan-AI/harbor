@@ -198,6 +198,13 @@ test('edge: reports a tenant full on a refused upload and stored on a successful
   e.close();
 });
 
+test('edge: a multipart completion that fails inside a 200 is not an upload that worked', async () => {
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end('<Error><Code>InvalidPart</Code></Error>')); });
+  assert.equal((await fetch(`${e.url}/b/big?uploadId=u9`, { method: 'POST', body: '<x/>', headers: e.auth })).status, 200);
+  assert.deepEqual(e.marks.stored, []);
+  e.close();
+});
+
 test('edge: refusals never reach the upstream', async () => {
   let hits = 0;
   const e = await edgeWith((_req, res) => { hits++; res.end(); }, active({ readOnly: true }));

@@ -159,8 +159,10 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
       if (result && result.status < 300 && req.method !== 'GET' && req.method !== 'HEAD') {
         activity.wrote(tenant);
         // Uploads work again: an object or part stored, or a multipart upload completed. Not a
-        // batch delete or the start of a multipart upload, which store nothing.
-        if (req.method === 'PUT' || (req.method === 'POST' && uploadKey)) activity.stored(tenant);
+        // batch delete or the start of a multipart upload, which store nothing, and not a
+        // completion that failed inside its 200 response.
+        const failedInBody = !!result.body?.includes('<Error>');
+        if ((req.method === 'PUT' || (req.method === 'POST' && uploadKey)) && !failedInBody) activity.stored(tenant);
         // Counted against the tenant until a storage measurement covers it.
         if (partNumber) keys.ledger.chargePart(tenant, uploadKey, partNumber, length);
         else if (req.method === 'PUT') keys.ledger.charge(tenant, length);

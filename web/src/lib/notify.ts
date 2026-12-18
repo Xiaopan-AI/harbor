@@ -68,7 +68,9 @@ export async function recordUploadOutcomes(stored: string[], full: string[]) {
   const users = schema.users;
   // A tenant refused again after the upload that worked keeps an email not sent yet: it still applies.
   const recovered = stored.filter((t) => !full.includes(t)), refusedAgain = stored.filter((t) => full.includes(t));
-  if (recovered.length) await db().update(users).set({ fullArmed: true, fullPending: false }).where(and(inArray(users.tenant, recovered), eq(users.fullArmed, false)));
+  // Uploads work again: armed, and an email not sent yet is dropped, whether or not it was armed already.
+  if (recovered.length) await db().update(users).set({ fullArmed: true, fullPending: false })
+    .where(and(inArray(users.tenant, recovered), or(eq(users.fullArmed, false), eq(users.fullPending, true))));
   if (refusedAgain.length) await db().update(users).set({ fullArmed: true }).where(and(inArray(users.tenant, refusedAgain), eq(users.fullArmed, false)));
   if (!emailEnabled()) return;
   for (const tenant of full) {
