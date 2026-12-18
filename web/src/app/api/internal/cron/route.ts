@@ -2,13 +2,13 @@ import { and, eq, isNotNull, lt, or } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { MEASUREMENT_LEASE_MS, refreshUsage } from '@/lib/gateway';
 import { isInternal } from '@/lib/internal';
-import { warnExpiringKeys } from '@/lib/notify';
+import { retryUsageWarnings, warnExpiringKeys } from '@/lib/notify';
 
 export const maxDuration = 3600;
 
 // Called on a schedule (every few minutes): re-measures storage for tenants that wrote data, and
 // for tenants whose last measurement was interrupted (its mark has outlived the lease). Then emails
-// owners of access keys about to expire.
+// owners of access keys about to expire, and sends storage warnings that failed earlier.
 export async function POST(request: Request) {
   if (!isInternal(request)) return new Response(null, { status: 401 });
   const interrupted = lt(schema.users.usageMeasuringSince, new Date(Date.now() - MEASUREMENT_LEASE_MS));
@@ -21,5 +21,6 @@ export async function POST(request: Request) {
     } catch { failed++; }
   }
   const keyEmails = await warnExpiringKeys().catch((error) => { console.error(error); return 0; });
+  await retryUsageWarnings().catch((error) => console.error(error));
   return Response.json({ measured, failed, keyEmails });
 }

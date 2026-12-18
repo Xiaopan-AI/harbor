@@ -135,15 +135,19 @@ test('activity: batches, and keeps the batch when the web app is down', async ()
   assert.ok(sent[0].keys[ID]);
 });
 
-test('activity: reports each tenant\'s latest upload outcome, kept when the web app is down', async () => {
+test('activity: an upload that worked and then one refused both reach the web app, in that order', async () => {
   const sent = []; let ok = false;
   const fetchImpl = async (_url, init) => { if (ok) sent.push(JSON.parse(init.body)); return { ok }; };
   const activity = createActivity({ webUrl: 'http://web', token: 't', intervalMs: 3_600_000, fetchImpl });
-  activity.full('u_aaaaaaaaaaaaaaaa'); activity.stored('u_bbbbbbbbbbbbbbbb');
-  await activity.flush();
-  activity.stored('u_aaaaaaaaaaaaaaaa'); // later than the failed batch: it wins
+  const A = 'u_aaaaaaaaaaaaaaaa', B = 'u_bbbbbbbbbbbbbbbb', C = 'u_cccccccccccccccc';
+  activity.stored(A); activity.full(A); // worked, then refused: re-arm, then email
+  activity.full(B); activity.stored(B); // refused, then worked: nothing to email
+  activity.full(C);
+  await activity.flush();               // web app down: all of it is kept
+  activity.stored(C);                   // C worked since the failed batch: its refusal is out of date
   ok = true; await activity.stop();
-  assert.deepEqual(sent[0].quota, { u_aaaaaaaaaaaaaaaa: 'stored', u_bbbbbbbbbbbbbbbb: 'stored' });
+  assert.deepEqual(sent[0].stored.sort(), [A, B, C]);
+  assert.deepEqual(sent[0].full, [A]);
 });
 
 // Edge against a fake upstream, to exercise proxying without rclone.

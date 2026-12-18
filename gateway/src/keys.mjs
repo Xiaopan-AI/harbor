@@ -116,22 +116,27 @@ export function createKeyCache({ webUrl, token, ttlMs = 60_000, missTtlMs = 10_0
   };
 }
 
-// Batches "key was used" and "tenant wrote data" signals for the web app, and for each tenant
-// whether its latest upload was refused for lack of space ("full") or stored ("stored").
+// Batches "key was used" and "tenant wrote data" signals for the web app, and upload outcomes:
+// `stored`, tenants with an upload that worked; `full`, tenants whose latest upload was refused for
+// lack of space. A tenant can be in both (it worked, then was refused): the web app takes the
+// success first, so it re-arms the "storage full" email before it is sent.
 export function createActivity({ webUrl, token, intervalMs = 30_000, fetchImpl = fetch }) {
-  let keys = {}, tenants = new Set(), quota = {};
+  let keys = {}, tenants = new Set(), stored = new Set(), full = new Set();
   async function flush() {
-    if (!Object.keys(keys).length && !tenants.size && !Object.keys(quota).length) return;
-    const batch = { keys, tenants: [...tenants], quota };
-    keys = {}; tenants = new Set(); quota = {};
+    if (!Object.keys(keys).length && !tenants.size && !stored.size && !full.size) return;
+    const batch = { keys, tenants: [...tenants], stored: [...stored], full: [...full] };
+    keys = {}; tenants = new Set(); stored = new Set(); full = new Set();
     try {
       const response = await fetchImpl(`${webUrl}/api/internal/activity`, { method: 'POST', body: JSON.stringify(batch),
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(10_000) });
       if (!response.ok) throw new Error(String(response.status));
     } catch {
-      keys = { ...batch.keys, ...keys }; // keep for the next attempt
+      // Keep for the next attempt, which the web app also asks for when an email could not be sent.
+      keys = { ...batch.keys, ...keys };
       for (const t of batch.tenants) tenants.add(t);
-      quota = { ...batch.quota, ...quota }; // newer outcomes win
+      // An upload that worked since the failed batch makes its refusal out of date.
+      for (const t of batch.full) if (!stored.has(t)) full.add(t);
+      for (const t of batch.stored) stored.add(t);
     }
   }
   const timer = setInterval(flush, intervalMs);
@@ -139,8 +144,8 @@ export function createActivity({ webUrl, token, intervalMs = 30_000, fetchImpl =
   return {
     used(accessKeyId) { keys[accessKeyId] = new Date().toISOString(); },
     wrote(tenant) { tenants.add(tenant); },
-    full(tenant) { quota[tenant] = 'full'; },
-    stored(tenant) { quota[tenant] = 'stored'; },
+    full(tenant) { full.add(tenant); },
+    stored(tenant) { stored.add(tenant); full.delete(tenant); },
     flush,
     stop() { clearInterval(timer); return flush(); },
   };

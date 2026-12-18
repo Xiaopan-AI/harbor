@@ -4,9 +4,9 @@ import { db, schema } from '@/db';
 import { isInternal } from '@/lib/internal';
 import { recordUploadOutcomes } from '@/lib/notify';
 
-// quota: each tenant's latest upload outcome, "full" (refused for lack of space) or "stored".
+// stored: tenants with an upload that worked; full: tenants whose latest upload was refused for lack of space.
 const Body = z.object({ keys: z.record(z.string(), z.iso.datetime()), tenants: z.array(z.string()),
-  quota: z.record(z.string(), z.enum(['full', 'stored'])).optional() });
+  stored: z.array(z.string()).default([]), full: z.array(z.string()).default([]) });
 
 // The gateway reports which keys were used and which tenants wrote data.
 export async function POST(request: Request) {
@@ -19,6 +19,8 @@ export async function POST(request: Request) {
   if (body.data.tenants.length) {
     await db().update(schema.users).set({ usageDirty: true }).where(inArray(schema.users.tenant, body.data.tenants));
   }
-  if (body.data.quota) await recordUploadOutcomes(body.data.quota);
-  return Response.json({});
+  // An email that could not be sent: the gateway keeps the batch and sends it again. Repeating the
+  // rest is harmless, and an email already sent is not sent twice.
+  const unsent = await recordUploadOutcomes(body.data.stored, body.data.full);
+  return unsent ? Response.json({ unsent }, { status: 503 }) : Response.json({});
 }

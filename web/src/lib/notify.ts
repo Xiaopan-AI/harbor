@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, eq, gt, isNotNull, isNull, lte, or, lt } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, lte, or, lt } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { sendEmail, type Email } from './email';
 import { env } from './env';
@@ -47,18 +47,18 @@ export async function checkUsageWarning(userId: string) {
 }
 
 /**
- * The gateway's latest upload outcome per tenant: "full" (refused for lack of space) emails the
- * owner if armed, "stored" (an upload worked) arms the next one.
+ * Upload outcomes from the gateway: an upload that worked arms the next "storage full" email, and
+ * a refusal for lack of space sends it if armed. Successes are taken first, as the gateway lists a
+ * tenant in both only when the refusal came after. Returns how many emails could not be sent, so
+ * the gateway sends the batch again.
  */
-export async function recordUploadOutcomes(outcomes: Record<string, 'full' | 'stored'>) {
+export async function recordUploadOutcomes(stored: string[], full: string[]) {
   const users = schema.users;
-  for (const [tenant, outcome] of Object.entries(outcomes)) {
+  if (stored.length) await db().update(users).set({ fullArmed: true }).where(and(inArray(users.tenant, stored), eq(users.fullArmed, false)));
+  if (!emailEnabled()) return 0;
+  let unsent = 0;
+  for (const tenant of full) {
     const theirs = eq(users.tenant, tenant);
-    if (outcome === 'stored') {
-      await db().update(users).set({ fullArmed: true }).where(and(theirs, eq(users.fullArmed, false)));
-      continue;
-    }
-    if (!emailEnabled()) continue;
     const [u] = await db().select().from(users).where(theirs);
     if (!u?.email) continue;
     const at = new Date();
@@ -71,7 +71,23 @@ export async function recordUploadOutcomes(outcomes: Record<string, 'full' | 'st
         await compose(u.email, { kind: 'storage_full', usedBytes: u.usedBytes, quota: quotaBytes(u.blocks) }),
         `storage-full/${u.id}/${at.getTime()}`,
       );
-    } catch (error) { console.error(error); } // the others in the batch still get theirs
+    } catch (error) { console.error(error); unsent++; } // the others in the batch still get theirs
+  }
+  return unsent;
+}
+
+/**
+ * From the scheduler: storage warnings that are due but not sent, because sending failed after a
+ * measurement and nothing has been written since to measure again.
+ */
+export async function retryUsageWarnings() {
+  if (!emailEnabled()) return;
+  const users = schema.users;
+  const waiting = await db().select().from(users)
+    .where(and(isNotNull(users.tenant), isNotNull(users.email), isNotNull(users.usageWarnPercent), isNull(users.usageWarnedAt)));
+  for (const u of waiting) {
+    if (usageWarningStep({ usedBytes: u.usedBytes, quota: quotaBytes(u.blocks), percent: u.usageWarnPercent, warned: false }) !== 'send') continue;
+    await checkUsageWarning(u.id).catch((error) => console.error(error));
   }
 }
 
