@@ -33,6 +33,16 @@ export function declaredLength(headers) {
 export const bodyCap = (headers, length) => (headers['content-length'] === undefined && length !== null ? Math.ceil(length * 1.02) + 4 * 1024 : null);
 
 // Pure decision: returns null to let the request through, or the refusal to send.
+// A request that stores object data: a PUT of an object or part, or a multipart completion. Paths
+// are path-style (/bucket/key), so a PUT to /bucket alone creates a bucket. Query parameters other
+// than the part and upload ids, or a presigned signature, name a subresource (?tagging, ?acl…).
+export function storesObject(method, url) {
+  if (!/^\/[^/]+\/./.test(url.pathname)) return false;
+  const names = [...url.searchParams.keys()];
+  if (method === 'PUT') return names.every((n) => n === 'partNumber' || n === 'uploadId' || n.startsWith('X-Amz-'));
+  return method === 'POST' && url.searchParams.has('uploadId');
+}
+
 // pendingBytes: uploads in progress plus uploads finished since the last usage measurement.
 export function decide({ method, headers, url }, id, state, pendingBytes = 0) {
   if (!id) return refuse(403, 'AccessDenied', 'Requests must be signed with a Harbor access key.');
@@ -159,10 +169,9 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
       if (result && result.status < 300 && req.method !== 'GET' && req.method !== 'HEAD') {
         activity.wrote(tenant);
         // Uploads work again: an object or part stored, or a multipart upload completed. Not a
-        // batch delete or the start of a multipart upload, which store nothing, and not a
-        // completion that failed inside its 200 response.
-        const failedInBody = !!result.body?.includes('<Error>');
-        if ((req.method === 'PUT' || (req.method === 'POST' && uploadKey)) && !failedInBody) activity.stored(tenant);
+        // bucket created, a batch delete or the start of a multipart upload, which store nothing,
+        // and not a completion that failed inside its 200 response.
+        if (storesObject(req.method, url) && !result.body?.includes('<Error>')) activity.stored(tenant);
         // Counted against the tenant until a storage measurement covers it.
         if (partNumber) keys.ledger.chargePart(tenant, uploadKey, partNumber, length);
         else if (req.method === 'PUT') keys.ledger.charge(tenant, length);

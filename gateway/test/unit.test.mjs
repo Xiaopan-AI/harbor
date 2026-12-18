@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigError, loadConfig } from '../src/config.mjs';
 import { tokenEquals, unwrap, wrap } from '../src/crypto.mjs';
-import { accessKeyId, bodyCap, createEdge, decide, declaredLength } from '../src/edge.mjs';
+import { accessKeyId, bodyCap, createEdge, decide, declaredLength, storesObject } from '../src/edge.mjs';
 import { createActivity, createKeyCache, createLedger } from '../src/keys.mjs';
 import { rcloneEnv, serveArgs } from '../src/rclone.mjs';
 
@@ -203,6 +203,19 @@ test('edge: a multipart completion that fails inside a 200 is not an upload that
   assert.equal((await fetch(`${e.url}/b/big?uploadId=u9`, { method: 'POST', body: '<x/>', headers: e.auth })).status, 200);
   assert.deepEqual(e.marks.stored, []);
   e.close();
+});
+
+test('storesObject: only object and part uploads, and multipart completions', () => {
+  const u = (path) => new URL(`http://x${path}`);
+  assert.equal(storesObject('PUT', u('/b/k')), true);
+  assert.equal(storesObject('PUT', u('/b/k?partNumber=1&uploadId=u')), true);
+  assert.equal(storesObject('PUT', u('/b/k?X-Amz-Signature=s')), true);
+  assert.equal(storesObject('POST', u('/b/k?uploadId=u')), true);
+  assert.equal(storesObject('PUT', u('/b')), false, 'creating a bucket');
+  assert.equal(storesObject('PUT', u('/b/')), false);
+  assert.equal(storesObject('PUT', u('/b/k?tagging')), false);
+  assert.equal(storesObject('POST', u('/b?delete')), false);
+  assert.equal(storesObject('POST', u('/b/k?uploads')), false);
 });
 
 test('edge: refusals never reach the upstream', async () => {
