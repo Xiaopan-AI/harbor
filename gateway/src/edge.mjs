@@ -15,6 +15,8 @@ export function accessKeyId(headers, url) {
 }
 
 const refuse = (status, code, message) => ({ status, code, message });
+// A refusal because the upload does not fit in the space left: reported, so the owner is emailed.
+const full = (message) => ({ ...refuse(403, 'QuotaExceeded', message), full: true });
 
 // Bytes a PUT will add, for quota. Content-Length when there is one (for aws-chunked bodies it is
 // slightly above the payload size, which errs on the safe side); otherwise the declared payload
@@ -49,14 +51,18 @@ export function decide({ method, headers, url }, id, state, pendingBytes = 0) {
   const addsData = method === 'PUT' || (method === 'POST' && !url.searchParams.has('delete'));
   // Completing a multipart upload adds nothing beyond its parts, which were already counted.
   const completes = method === 'POST' && url.searchParams.has('uploadId') && !url.searchParams.has('partNumber');
-  if (addsData && (!state.writable || (!completes && pendingBytes >= state.remainingBytes))) return refuse(403, 'QuotaExceeded', 'Storage is read only: the quota is used up or the account is suspended.');
+  if (addsData && (!state.writable || (!completes && pendingBytes >= state.remainingBytes))) {
+    const message = 'Storage is read only: the quota is used up or the account is suspended.';
+    // Not writable with space left: suspended or unpaid, which is not a full account.
+    return pendingBytes >= state.remainingBytes ? full(message) : refuse(403, 'QuotaExceeded', message);
+  }
   if (method === 'PUT') {
     // A server-side copy creates a full-size object from an empty request, so its size cannot
     // be checked or counted here.
     if (headers['x-amz-copy-source'] !== undefined) return refuse(501, 'NotImplemented', 'Server-side copy is not supported. Upload the object again instead.');
     const length = declaredLength(headers);
     if (length === null) return refuse(411, 'MissingContentLength', 'Uploads must declare their size (Content-Length or x-amz-decoded-content-length).');
-    if (length > state.remainingBytes - pendingBytes) return refuse(403, 'QuotaExceeded', 'This upload would exceed the storage quota.');
+    if (length > state.remainingBytes - pendingBytes) return full('This upload would exceed the storage quota.');
   }
   return null;
 }
@@ -133,7 +139,10 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
     const pending = (reserved.get(state?.tenant) ?? 0) + (state ? keys.ledger.pending(state.tenant) : 0)
       - (state && partNumber ? keys.ledger.partBytes(state.tenant, uploadKey, partNumber) : 0);
     const refusal = decide({ method: req.method, headers: req.headers, url }, id, state, pending);
-    if (refusal) return sendError(req, res, refusal);
+    if (refusal) {
+      if (refusal.full) activity.full(state.tenant);
+      return sendError(req, res, refusal);
+    }
     if ((inFlight.get(id) ?? 0) >= MAX_CONCURRENT_PER_KEY) return sendError(req, res, refuse(503, 'SlowDown', 'Too many concurrent requests for this access key.'));
     if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();
 
@@ -149,6 +158,7 @@ export function createEdge({ keys, activity, upstreamPort, tempDir, minFreeBytes
       activity.used(id);
       if (result && result.status < 300 && req.method !== 'GET' && req.method !== 'HEAD') {
         activity.wrote(tenant);
+        if (req.method === 'PUT' || req.method === 'POST') activity.stored(tenant); // uploads work again
         // Counted against the tenant until a storage measurement covers it.
         if (partNumber) keys.ledger.chargePart(tenant, uploadKey, partNumber, length);
         else if (req.method === 'PUT') keys.ledger.charge(tenant, length);

@@ -1,8 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { AppLink } from '../../analytics';
-import { DeleteBucket, NewBucket } from '../../forms';
+import { DeleteBucket, NewBucket, UsageWarningSetting } from '../../forms';
 import { env } from '@/lib/env';
+import { emailEnabled } from '@/lib/notify';
 import { formatBytes, quotaBytes } from '@/lib/quota';
 import { requireTenant } from '@/lib/session';
 
@@ -29,6 +30,12 @@ export default async function Dashboard() {
           <span>{formatBytes(Math.max(0, quota - user.usedBytes))} free · {user.blocks ? `${user.blocks} block${user.blocks > 1 ? 's' : ''}` : 'free trial'}</span>
           <span>{user.usageMeasuredAt ? `Measured ${user.usageMeasuredAt.toISOString().slice(0, 16).replace('T', ' ')} UTC` : 'Not measured yet'}</span>
         </div>
+        {emailEnabled() && (
+          <div className="stack" style={{ gap: 4 }}>
+            <UsageWarningSetting percent={user.usageWarnPercent} />
+            <p className="small muted">We also email you whenever an upload is refused because your storage is full.</p>
+          </div>
+        )}
       </section>
 
       <section className="panel stack" aria-label="Connection details">

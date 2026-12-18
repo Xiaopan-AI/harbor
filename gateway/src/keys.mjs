@@ -116,13 +116,14 @@ export function createKeyCache({ webUrl, token, ttlMs = 60_000, missTtlMs = 10_0
   };
 }
 
-// Batches "key was used" and "tenant wrote data" signals for the web app.
+// Batches "key was used" and "tenant wrote data" signals for the web app, and for each tenant
+// whether its latest upload was refused for lack of space ("full") or stored ("stored").
 export function createActivity({ webUrl, token, intervalMs = 30_000, fetchImpl = fetch }) {
-  let keys = {}, tenants = new Set();
+  let keys = {}, tenants = new Set(), quota = {};
   async function flush() {
-    if (!Object.keys(keys).length && !tenants.size) return;
-    const batch = { keys, tenants: [...tenants] };
-    keys = {}; tenants = new Set();
+    if (!Object.keys(keys).length && !tenants.size && !Object.keys(quota).length) return;
+    const batch = { keys, tenants: [...tenants], quota };
+    keys = {}; tenants = new Set(); quota = {};
     try {
       const response = await fetchImpl(`${webUrl}/api/internal/activity`, { method: 'POST', body: JSON.stringify(batch),
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(10_000) });
@@ -130,6 +131,7 @@ export function createActivity({ webUrl, token, intervalMs = 30_000, fetchImpl =
     } catch {
       keys = { ...batch.keys, ...keys }; // keep for the next attempt
       for (const t of batch.tenants) tenants.add(t);
+      quota = { ...batch.quota, ...quota }; // newer outcomes win
     }
   }
   const timer = setInterval(flush, intervalMs);
@@ -137,6 +139,8 @@ export function createActivity({ webUrl, token, intervalMs = 30_000, fetchImpl =
   return {
     used(accessKeyId) { keys[accessKeyId] = new Date().toISOString(); },
     wrote(tenant) { tenants.add(tenant); },
+    full(tenant) { quota[tenant] = 'full'; },
+    stored(tenant) { quota[tenant] = 'stored'; },
     flush,
     stop() { clearInterval(timer); return flush(); },
   };

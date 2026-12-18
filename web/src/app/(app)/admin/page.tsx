@@ -3,11 +3,13 @@ import { count, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type Stripe from 'stripe';
 import { db, schema } from '@/db';
 import { decideRequestAction, deactivateCodeAction } from '../../admin-actions';
-import { CouponMaker, InviteMaker, RefundForm } from '../../admin-forms';
+import { CouponMaker, EmailCopyEditor, InviteMaker, RefundForm } from '../../admin-forms';
 import { formatEuros } from '@/lib/plans';
 import { formatBytes, quotaBytes } from '@/lib/quota';
+import { emailEnabled } from '@/lib/notify';
 import { requireAdmin } from '@/lib/session';
 import { percent, usageStats } from '@/lib/stats';
+import { EMAIL_KINDS, type EmailKind } from '@/lib/storage-emails';
 import { stripe } from '@/lib/stripe';
 
 export const metadata: Metadata = { title: 'Admin', robots: { index: false, follow: false } };
@@ -27,14 +29,15 @@ export default async function Admin() {
   await requireAdmin();
   const u = schema.users, r = schema.capacityRequests;
   const paying = sql<boolean>`${u.blocks} > 0`;
-  const [requests, customers, invites, groups, [{ waiting }]] = await Promise.all([
+  const [requests, customers, invites, groups, [{ waiting }], templates] = await Promise.all([
     db().select({ id: r.id, blocks: r.blocks, note: r.note, createdAt: r.createdAt, email: u.email, current: u.subscribedBlocks })
       .from(r).innerJoin(u, eq(u.id, r.userId)).where(eq(r.status, 'pending')).orderBy(r.createdAt),
-    db().select().from(u).where(isNotNull(u.stripeCustomerId)).orderBy(desc(u.createdAt)).limit(200),
+    db().select().from(u).orderBy(desc(u.createdAt)).limit(200),
     db().select().from(schema.invites).orderBy(desc(schema.invites.createdAt)).limit(20),
     db().select({ paying, accounts: count(), usedBytes: sql<number>`coalesce(sum(${u.usedBytes}), 0)::float8`, blocks: sql<number>`coalesce(sum(${u.blocks}), 0)::int` })
       .from(u).where(isNotNull(u.tenant)).groupBy(paying),
     db().select({ waiting: count() }).from(u).where(isNull(u.tenant)),
+    db().select().from(schema.emailTemplates),
   ]);
   const usage = usageStats(groups);
   const all = usage[2];
@@ -89,21 +92,48 @@ export default async function Admin() {
 
       <section className="panel stack" aria-label="Customers">
         <h2>Customers</h2>
-        {customers.length === 0 ? <p className="muted">No paying customers yet.</p> : (
+        {customers.length === 0 ? <p className="muted">No accounts yet.</p> : (
           <div className="rows">{customers.map((c) => (
             <details key={c.id}>
               <summary className="row between" style={{ cursor: 'pointer' }}>
                 <span style={{ fontWeight: 500 }}>{c.email ?? c.id}</span>
-                <span className="small muted">{c.subscriptionStatus ?? 'no subscription'} · {TB(c.blocks)} · {formatBytes(c.usedBytes)} used · <span className="nowrap">since {day(c.subscriptionStartedAt)}</span>{c.cancelAt && <> · <span className="nowrap">ends {day(c.cancelAt)}</span></>}</span>
+                <span className="small muted">{!c.tenant ? 'no invite yet' : <>{c.subscriptionStatus ?? 'free trial'} · {TB(c.blocks)} · {formatBytes(c.usedBytes)} used</>} · <span className="nowrap">joined {day(c.createdAt)}</span>{c.cancelAt && <> · <span className="nowrap">ends {day(c.cancelAt)}</span></>}</span>
               </summary>
               <div className="stack" style={{ marginTop: 12 }}>
-                <p className="small muted mono">{c.stripeCustomerId} · {c.stripeSubscriptionId ?? '—'} · limit {TB(Math.max(c.maxBlocks ?? 0, 4))}</p>
-                {c.stripeSubscriptionId ? <RefundForm userId={c.id} /> : <p className="small muted">No subscription.</p>}
+                {c.stripeCustomerId
+                  ? <p className="small muted mono">{c.stripeCustomerId} · {c.stripeSubscriptionId ?? '—'} · subscribed {day(c.subscriptionStartedAt)} · limit {TB(Math.max(c.maxBlocks ?? 0, 4))}</p>
+                  : <p className="small muted">Has never paid.{c.tenant ? '' : ' Signed in, but has not redeemed an invite.'}</p>}
+                {c.stripeSubscriptionId && <RefundForm userId={c.id} />}
+                {c.stripeCustomerId && !c.stripeSubscriptionId && <p className="small muted">No subscription.</p>}
                 {c.subscriptionStatus === 'canceled' && <p className="small muted">Cancelled. A refund here only completes what an earlier refund left out, measured from the cancellation.</p>}
               </div>
             </details>))}
           </div>
         )}
+      </section>
+
+      <section className="panel stack" aria-label="Emails">
+        <h2>Emails</h2>
+        <p className="small muted">{emailEnabled()
+          ? 'Sent automatically through Resend. Edit the words here; the layout, usage bar and links stay as they are. Write {name} to fill in a value.'
+          : 'RESEND_API_KEY is not set, so no emails are sent. You can still edit the words for when it is.'}</p>
+        <div className="rows">{(Object.keys(EMAIL_KINDS) as EmailKind[]).map((kind) => {
+          const k = EMAIL_KINDS[kind], saved = templates.find((t) => t.kind === kind);
+          return (
+            <details key={kind}>
+              <summary className="row between" style={{ cursor: 'pointer' }}>
+                <span style={{ fontWeight: 500 }}>{k.name}</span>
+                <span className="small muted">{saved ? `edited ${day(saved.updatedAt)}` : 'default wording'}</span>
+              </summary>
+              <div className="stack" style={{ marginTop: 12 }}>
+                <p className="small muted">When: {k.when}</p>
+                <p className="small muted">Values: {Object.entries(k.placeholders).map(([name, what], i) => <span key={name}>{i > 0 && ' · '}<span className="mono">{`{${name}}`}</span> {what.toLowerCase()}</span>)}</p>
+                <EmailCopyEditor kind={kind} customized={!!saved}
+                  copy={saved ? { subject: saved.subject, heading: saved.heading, body: saved.body, button: saved.button, footer: saved.footer } : k.defaults} />
+              </div>
+            </details>
+          );
+        })}</div>
       </section>
 
       <section className="panel stack" aria-label="Invites">

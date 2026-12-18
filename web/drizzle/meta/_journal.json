@@ -29,6 +29,13 @@
       "when": 1797388834415,
       "tag": "0003_spooky_lifeguard",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797560733561,
+      "tag": "0004_storage_emails",
+      "breakpoints": true
     }
   ]
 }

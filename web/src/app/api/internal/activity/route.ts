@@ -2,8 +2,11 @@ import { eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, schema } from '@/db';
 import { isInternal } from '@/lib/internal';
+import { recordUploadOutcomes } from '@/lib/notify';
 
-const Body = z.object({ keys: z.record(z.string(), z.iso.datetime()), tenants: z.array(z.string()) });
+// quota: each tenant's latest upload outcome, "full" (refused for lack of space) or "stored".
+const Body = z.object({ keys: z.record(z.string(), z.iso.datetime()), tenants: z.array(z.string()),
+  quota: z.record(z.string(), z.enum(['full', 'stored'])).optional() });
 
 // The gateway reports which keys were used and which tenants wrote data.
 export async function POST(request: Request) {
@@ -16,5 +19,6 @@ export async function POST(request: Request) {
   if (body.data.tenants.length) {
     await db().update(schema.users).set({ usageDirty: true }).where(inArray(schema.users.tenant, body.data.tenants));
   }
+  if (body.data.quota) await recordUploadOutcomes(body.data.quota);
   return Response.json({});
 }

@@ -1,6 +1,7 @@
 'use client';
 import { useActionState, useEffect, useRef, useState } from 'react';
-import { createBucketAction, createKey, deleteBucketAction, joinWaitlistAction, redeemInvite, type FormState, type WaitlistState } from './actions';
+import { createBucketAction, createKey, deleteBucketAction, joinWaitlistAction, redeemInvite, setUsageWarning, type FormState, type WaitlistState } from './actions';
+import { WARN_PERCENTS } from '@/lib/storage-emails';
 import { editInviteCode } from '@/lib/invite-code';
 import { showNewKey } from '@/lib/new-key';
 
@@ -161,5 +162,21 @@ export function DeleteBucket({ name }: { name: string }) {
         </form>
       </dialog>
     </>
+  );
+}
+
+/** Storage page: when to email a storage warning. Saves as soon as a choice is made. */
+export function UsageWarningSetting({ percent }: { percent: number | null }) {
+  return (
+    <form action={setUsageWarning} className="row" style={{ gap: 8 }}>
+      <label htmlFor="usage-warning" style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink)' }}>Email me when storage passes
+        <select id="usage-warning" name="percent" defaultValue={percent === null ? 'off' : String(percent)}
+          onChange={(e) => e.currentTarget.form?.requestSubmit()} style={{ minHeight: 36 }}>
+          {WARN_PERCENTS.map((p) => <option key={p} value={p}>{p}%</option>)}
+          <option value="off">Never</option>
+        </select>
+      </label>
+      <noscript><button className="btn" type="submit">Save</button></noscript>
+    </form>
   );
 }

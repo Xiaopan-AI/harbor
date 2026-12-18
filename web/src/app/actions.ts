@@ -12,7 +12,9 @@ import { env } from '@/lib/env';
 import { normalizeInviteCode } from '@/lib/invite-code';
 import { MAX_KEYS_PER_USER } from '@/lib/quota';
 import { logtoConfig, requireTenant, requireUser } from '@/lib/session';
+import { checkUsageWarning } from '@/lib/notify';
 import { siteUrl } from '@/lib/site';
+import { WARN_PERCENTS } from '@/lib/storage-emails';
 import { joinWaitlist, refId, type WaitlistSignup } from '@/lib/waitlist';
 import { wrap } from '@/lib/wrap';
 
@@ -123,4 +125,17 @@ export async function joinWaitlistAction(_: WaitlistState, form: FormData): Prom
     console.error(e);
     return { error: 'You could not be added just now. Try again in a minute.', email: email.data };
   }
+}
+
+/** The storage warning threshold from the Storage page: a percentage, or "off". */
+export async function setUsageWarning(form: FormData) {
+  const user = await requireTenant();
+  const value = String(form.get('percent') ?? '');
+  const percent = value === 'off' ? null : Number(value);
+  if (percent !== null && !(WARN_PERCENTS as readonly number[]).includes(percent)) return;
+  await db().update(schema.users).set({ usageWarnPercent: percent }).where(eq(schema.users.id, user.id));
+  await audit(user.id, 'settings.usage_warning', { percent });
+  // Already past a lower threshold: the warning goes out now, not at the next upload.
+  await checkUsageWarning(user.id).catch((error) => console.error(error));
+  revalidatePath('/dashboard');
 }

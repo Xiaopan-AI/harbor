@@ -135,13 +135,24 @@ test('activity: batches, and keeps the batch when the web app is down', async ()
   assert.ok(sent[0].keys[ID]);
 });
 
+test('activity: reports each tenant\'s latest upload outcome, kept when the web app is down', async () => {
+  const sent = []; let ok = false;
+  const fetchImpl = async (_url, init) => { if (ok) sent.push(JSON.parse(init.body)); return { ok }; };
+  const activity = createActivity({ webUrl: 'http://web', token: 't', intervalMs: 3_600_000, fetchImpl });
+  activity.full('u_aaaaaaaaaaaaaaaa'); activity.stored('u_bbbbbbbbbbbbbbbb');
+  await activity.flush();
+  activity.stored('u_aaaaaaaaaaaaaaaa'); // later than the failed batch: it wins
+  ok = true; await activity.stop();
+  assert.deepEqual(sent[0].quota, { u_aaaaaaaaaaaaaaaa: 'stored', u_bbbbbbbbbbbbbbbb: 'stored' });
+});
+
 // Edge against a fake upstream, to exercise proxying without rclone.
 async function edgeWith(upstreamHandler, state = active(), options = {}) {
   const upstream = http.createServer(upstreamHandler);
   await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
-  const marks = { used: [], wrote: [] };
+  const marks = { used: [], wrote: [], full: [], stored: [] };
   const keys = createKeyCache({ webUrl: 'http://web', token: 't', fetchImpl: async (url) => ({ status: 200, json: async () => ({ ...(typeof state === 'function' ? state(url) : state) }) }) });
-  const edge = createEdge({ keys, ...options, activity: { used: (k) => marks.used.push(k), wrote: (t) => marks.wrote.push(t) },
+  const edge = createEdge({ keys, ...options, activity: { used: (k) => marks.used.push(k), wrote: (t) => marks.wrote.push(t), full: (t) => marks.full.push(t), stored: (t) => marks.stored.push(t) },
     upstreamPort: upstream.address().port, tempDir: dir });
   await new Promise((r) => edge.listen(0, '127.0.0.1', r));
   const authFor = (id) => ({ authorization: `AWS4-HMAC-SHA256 Credential=${id}/20261215/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=ab` });
@@ -158,6 +169,26 @@ test('edge: forwards allowed requests unchanged and records activity', async () 
   assert.equal(seen.headers.authorization, e.auth.authorization);
   assert.equal(seen.headers.host, new URL(e.url).host); // Host is signed: it must reach rclone as sent
   assert.deepEqual(e.marks.wrote, ['u_aaaaaaaaaaaaaaaa']);
+  e.close();
+});
+
+test('decide: only a refusal for lack of space is marked full', () => {
+  const flag = (...args) => decide(...args)?.full ?? false;
+  assert.equal(flag(request('PUT', '/b/k', { 'content-length': '1001' }), ID, active()), true);
+  assert.equal(flag(request('PUT', '/b/k', { 'content-length': '1' }), ID, active({ writable: false, remainingBytes: 0 })), true);
+  assert.equal(flag(request('POST', '/b/k?uploads'), ID, active(), 1000), true);
+  // suspended or unpaid with space left: refused, but the account is not full
+  assert.equal(flag(request('PUT', '/b/k', { 'content-length': '1' }), ID, active({ writable: false })), false);
+  assert.equal(flag(request('PUT', '/b/k'), ID, active({ readOnly: true })), false);
+});
+
+test('edge: reports a tenant full on a refused upload and stored on a successful one', async () => {
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end()); }, active({ remainingBytes: 10 }));
+  assert.equal((await fetch(`${e.url}/b/big`, { method: 'PUT', body: 'x'.repeat(20), headers: e.auth })).status, 403);
+  assert.deepEqual(e.marks.full, ['u_aaaaaaaaaaaaaaaa']);
+  assert.equal((await fetch(`${e.url}/b/small`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
+  assert.equal((await fetch(`${e.url}/b/small`, { method: 'DELETE', headers: e.auth })).status, 200);
+  assert.deepEqual(e.marks.stored, ['u_aaaaaaaaaaaaaaaa'], 'a delete is not an upload');
   e.close();
 });
 
