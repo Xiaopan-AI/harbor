@@ -20,7 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Whitespace checks
-        run: git diff --check
+        # Against the empty tree, so every committed file is checked (a bare `git diff --check`
+        # compares the checkout with itself and always passes).
+        run: git diff --check 4b825dc642cb6eb9a060e54bf8d69288fbee4904 HEAD
       - name: Build gateway image
         run: docker build --pull -t harbor-gateway:test gateway
       - name: Unit tests on the production Node

@@ -88,4 +88,3 @@ test('syncedHold: a recorded removal restores a hold that was rolled back', () =
   const held = syncedHold(none, { keepBlocks: 4, periodEnd: end }, now);
   assert.equal(entitledBlocks({ status: 'active', quantity: 4, ...held }, now), 4);
 });
-

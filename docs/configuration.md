@@ -28,9 +28,9 @@ The gateway refuses to start on a missing, malformed or unknown `HARBOR_*` varia
 | `HARBOR_ADMIN_PORT` | `8090` | Private admin listener for the web app. Never publish it. |
 | `HARBOR_TEMP_DIR` | `/data/tmp` | Where multipart uploads are spooled. Must be on the `/data` volume. |
 | `HARBOR_CACHE_DIR` | `/data/cache` | rclone's cache directory. |
-| `HARBOR_MIN_FREE_DISK_MB` | `2048` | Uploads are refused (`SlowDown`, 503) while the temp directory's free space is below this. `0` disables the check. |
+| `HARBOR_MIN_FREE_DISK_MB` | `2048` | An upload (`PUT`) is refused (`SlowDown`, 503) when the temp directory's free space, minus uploads still arriving and the upload's own size, would fall below this. Completing a multipart upload, which frees the space, is never refused. `0` disables the check. The temp directory is emptied when the gateway starts. |
 | `HARBOR_LOG_LEVEL` | `NOTICE` | `ERROR`, `NOTICE` or `INFO`. |
-| `HARBOR_TPSLIMIT` | `10` | Storage-provider API calls per second, shared by all accounts. |
+| `HARBOR_TPSLIMIT` | `10` | Storage-provider API calls per second, shared by all accounts. The S3 server and each storage measurement or bucket deletion are each held to it, so the total while one of those runs can reach twice this. |
 | `HARBOR_BWLIMIT` | unset | Optional bandwidth cap, e.g. `10M`. |
 
 Every secret also has a `_FILE` form (`HARBOR_INTERNAL_TOKEN_FILE`, `HARBOR_GATEWAY_KEY_FILE`, `HARBOR_PCLOUD_TOKEN_FILE`) that reads it from a mounted file. Set one form, not both.
