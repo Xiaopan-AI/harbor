@@ -36,6 +36,13 @@
       "when": 1797560733561,
       "tag": "0004_storage_emails",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797562869479,
+      "tag": "0005_storage_email_pending",
+      "breakpoints": true
     }
   ]
 }

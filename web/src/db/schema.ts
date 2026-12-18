@@ -34,11 +34,14 @@ export const users = pgTable('users', {
   heldUntil: at('held_until'),
   // Storage emails. A warning when usage passes usageWarnPercent (null: never), sent again only after
   // usage has dropped 10 points below it. A "full" email on a refused upload, sent again only after
-  // an upload has worked since, and at most once a day.
+  // an upload has worked since, and at most once a day. *WarnedAt is when one was claimed, and names
+  // it to Resend; *Pending stays true until it is sent, and the scheduler sends it again until then.
   usageWarnPercent: integer('usage_warn_percent').default(80),
   usageWarnedAt: at('usage_warned_at'),
+  usageWarnPending: boolean('usage_warn_pending').notNull().default(false),
   fullArmed: boolean('full_armed').notNull().default(true),
   fullWarnedAt: at('full_warned_at'),
+  fullPending: boolean('full_pending').notNull().default(false),
   // Raised by an admin when a request for more than the self-service limit is approved.
   maxBlocks: integer('max_blocks'),
   createdAt: at('created_at').notNull().defaultNow(),

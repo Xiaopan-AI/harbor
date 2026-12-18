@@ -19,13 +19,29 @@ export async function emailCopy(kind: EmailKind): Promise<EmailCopy> {
 const compose = async (to: string, facts: EmailFacts) => renderEmail(to, facts, await emailCopy(facts.kind), siteUrl());
 
 /**
- * Each notice is claimed in the database before it is sent (a conditional update only one caller
- * can win), so overlapping runs send it once; if sending fails, the claim is undone and the next
- * run tries again.
+ * A storage notice is claimed in the database before it is sent (a conditional update only one
+ * caller can win), which sets its *WarnedAt and marks it pending. It stays pending until Resend
+ * takes it; the scheduler sends pending ones again under the same idempotency key, built from
+ * *WarnedAt, so a send that went through but timed out is not delivered twice.
  */
-async function claimAndSend(claim: () => Promise<boolean>, undo: () => Promise<unknown>, email: Email, key: string) {
-  if (!(await claim())) return false;
-  try { await send(email, key); return true; } catch (error) { await undo(); throw error; }
+type User = typeof schema.users.$inferSelect;
+
+async function deliverUsageWarning(u: User) {
+  const users = schema.users, warnedAt = u.usageWarnedAt!;
+  // No address any more, or warnings turned off: nothing to send.
+  if (!u.email || u.usageWarnPercent === null) return db().update(users).set({ usageWarnPending: false }).where(eq(users.id, u.id));
+  const quota = quotaBytes(u.blocks);
+  await send(await compose(u.email, { kind: 'usage_warning', usedBytes: u.usedBytes, quota, threshold: u.usageWarnPercent }),
+    `usage-warning/${u.id}/${warnedAt.getTime()}`);
+  await db().update(users).set({ usageWarnPending: false }).where(and(eq(users.id, u.id), eq(users.usageWarnedAt, warnedAt)));
+}
+
+async function deliverStorageFull(u: User) {
+  const users = schema.users, warnedAt = u.fullWarnedAt!;
+  if (!u.email) return db().update(users).set({ fullPending: false }).where(eq(users.id, u.id));
+  await send(await compose(u.email, { kind: 'storage_full', usedBytes: u.usedBytes, quota: quotaBytes(u.blocks) }),
+    `storage-full/${u.id}/${warnedAt.getTime()}`);
+  await db().update(users).set({ fullPending: false }).where(and(eq(users.id, u.id), eq(users.fullWarnedAt, warnedAt)));
 }
 
 /** After a usage measurement: the storage warning, or re-arming it once usage has dropped well below. */
@@ -33,62 +49,59 @@ export async function checkUsageWarning(userId: string) {
   const users = schema.users, mine = eq(users.id, userId);
   const [u] = await db().select().from(users).where(mine);
   if (!u) return;
-  const quota = quotaBytes(u.blocks);
-  const step = usageWarningStep({ usedBytes: u.usedBytes, quota, percent: u.usageWarnPercent, warned: !!u.usageWarnedAt });
-  if (step === 'rearm') await db().update(users).set({ usageWarnedAt: null }).where(mine);
+  const step = usageWarningStep({ usedBytes: u.usedBytes, quota: quotaBytes(u.blocks), percent: u.usageWarnPercent, warned: !!u.usageWarnedAt });
+  // Re-arming also drops a warning not sent yet: it no longer applies.
+  if (step === 'rearm') await db().update(users).set({ usageWarnedAt: null, usageWarnPending: false }).where(mine);
   if (step !== 'send' || !emailEnabled() || !u.email || u.usageWarnPercent === null) return;
-  const at = new Date();
-  await claimAndSend(
-    async () => (await db().update(users).set({ usageWarnedAt: at }).where(and(mine, isNull(users.usageWarnedAt))).returning({ id: users.id })).length > 0,
-    () => db().update(users).set({ usageWarnedAt: null }).where(and(mine, eq(users.usageWarnedAt, at))),
-    await compose(u.email, { kind: 'usage_warning', usedBytes: u.usedBytes, quota, threshold: u.usageWarnPercent }),
-    `usage-warning/${userId}/${at.getTime()}`,
-  );
+  const [claimed] = await db().update(users).set({ usageWarnedAt: new Date(), usageWarnPending: true })
+    .where(and(mine, isNull(users.usageWarnedAt))).returning();
+  if (claimed) await deliverUsageWarning(claimed);
 }
 
 /**
- * Upload outcomes from the gateway: an upload that worked arms the next "storage full" email, and
- * a refusal for lack of space sends it if armed. Successes are taken first, as the gateway lists a
- * tenant in both only when the refusal came after. Returns how many emails could not be sent, so
- * the gateway sends the batch again.
+ * Upload outcomes from the gateway: an upload that worked arms the next "storage full" email (and
+ * drops one not sent yet, which no longer applies), and a refusal for lack of space sends it if
+ * armed. Successes are taken first, as the gateway lists a tenant in both only when the refusal
+ * came after. An email that fails stays pending for the scheduler.
  */
 export async function recordUploadOutcomes(stored: string[], full: string[]) {
   const users = schema.users;
-  if (stored.length) await db().update(users).set({ fullArmed: true }).where(and(inArray(users.tenant, stored), eq(users.fullArmed, false)));
-  if (!emailEnabled()) return 0;
-  let unsent = 0;
+  if (stored.length) await db().update(users).set({ fullArmed: true, fullPending: false }).where(and(inArray(users.tenant, stored), eq(users.fullArmed, false)));
+  if (!emailEnabled()) return;
   for (const tenant of full) {
-    const theirs = eq(users.tenant, tenant);
-    const [u] = await db().select().from(users).where(theirs);
-    if (!u?.email) continue;
-    const at = new Date();
-    try {
-      await claimAndSend(
-        async () => (await db().update(users).set({ fullArmed: false, fullWarnedAt: at })
-          .where(and(theirs, eq(users.fullArmed, true), or(isNull(users.fullWarnedAt), lt(users.fullWarnedAt, new Date(at.getTime() - FULL_EMAIL_GAP_MS)))))
-          .returning({ id: users.id })).length > 0,
-        () => db().update(users).set({ fullArmed: true, fullWarnedAt: u.fullWarnedAt }).where(and(theirs, eq(users.fullWarnedAt, at))),
-        await compose(u.email, { kind: 'storage_full', usedBytes: u.usedBytes, quota: quotaBytes(u.blocks) }),
-        `storage-full/${u.id}/${at.getTime()}`,
-      );
-    } catch (error) { console.error(error); unsent++; } // the others in the batch still get theirs
+    const now = new Date();
+    const [claimed] = await db().update(users).set({ fullArmed: false, fullWarnedAt: now, fullPending: true })
+      .where(and(eq(users.tenant, tenant), isNotNull(users.email), eq(users.fullArmed, true),
+        or(isNull(users.fullWarnedAt), lt(users.fullWarnedAt, new Date(now.getTime() - FULL_EMAIL_GAP_MS)))))
+      .returning();
+    if (claimed) await deliverStorageFull(claimed).catch((error) => console.error(error)); // the others in the batch still get theirs
   }
-  return unsent;
 }
 
 /**
- * From the scheduler: storage warnings that are due but not sent, because sending failed after a
- * measurement and nothing has been written since to measure again.
+ * From the scheduler: storage emails that were claimed but not sent (Resend failed or timed out),
+ * and warnings that are due but were never claimed, as when a measurement's check failed.
  */
-export async function retryUsageWarnings() {
+export async function retryStorageEmails() {
   if (!emailEnabled()) return;
   const users = schema.users;
-  const waiting = await db().select().from(users)
+  const pending = await db().select().from(users).where(or(eq(users.usageWarnPending, true), eq(users.fullPending, true)));
+  for (const u of pending) {
+    if (u.usageWarnPending) await deliverUsageWarning(u).catch((error) => console.error(error));
+    if (u.fullPending) await deliverStorageFull(u).catch((error) => console.error(error));
+  }
+  const unclaimed = await db().select().from(users)
     .where(and(isNotNull(users.tenant), isNotNull(users.email), isNotNull(users.usageWarnPercent), isNull(users.usageWarnedAt)));
-  for (const u of waiting) {
+  for (const u of unclaimed) {
     if (usageWarningStep({ usedBytes: u.usedBytes, quota: quotaBytes(u.blocks), percent: u.usageWarnPercent, warned: false }) !== 'send') continue;
     await checkUsageWarning(u.id).catch((error) => console.error(error));
   }
+}
+
+/** Claims a notice, then sends it; if sending fails the claim is undone, for the next run to retry. */
+async function claimAndSend(claim: () => Promise<boolean>, undo: () => Promise<unknown>, email: Email, key: string) {
+  if (!(await claim())) return false;
+  try { await send(email, key); return true; } catch (error) { await undo(); throw error; }
 }
 
 /** From the scheduler: one email per active access key that expires within EXPIRY_NOTICE_MS. */
@@ -107,7 +120,7 @@ export async function warnExpiringKeys() {
         async () => (await db().update(keys).set({ expiryWarnedAt: at }).where(and(mine, isNull(keys.expiryWarnedAt))).returning({ id: keys.id })).length > 0,
         () => db().update(keys).set({ expiryWarnedAt: null }).where(and(mine, eq(keys.expiryWarnedAt, at))),
         await compose(k.email!, { kind: 'key_expiry', label: k.label, id: k.id, expiresAt: k.expiresAt! }),
-        `key-expiry/${k.id}`,
+        `key-expiry/${k.id}`, // one per key, so a retry after a timeout is not sent twice
       )) sent++;
     } catch (error) { console.error(error); }
   }

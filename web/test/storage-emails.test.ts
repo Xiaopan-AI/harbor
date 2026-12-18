@@ -61,6 +61,9 @@ test('sendEmail: posts to Resend with the key, sender and an idempotency key', a
   assert.equal(headers.authorization, 'Bearer re_test');
   assert.equal(headers['idempotency-key'], 'k1');
   assert.deepEqual(JSON.parse(String(seen!.init.body)), { from: 'harbr.one <noreply@harbr.one>', to: ['a@example.com'], subject: 'S', text: 'T', html: '<p>H</p>' });
+  // 409: Resend already took a request with this key, so the email went out: not an error.
+  const repeat = (async () => new Response('{}', { status: 409 })) as typeof fetch;
+  await sendEmail({ apiKey: 're_test', from: 'x' }, { to: 'a', subject: 'S', text: 'T', html: 'H' }, 'k1', repeat);
   const failing = (async () => new Response('bad', { status: 422 })) as typeof fetch;
   await assert.rejects(sendEmail({ apiKey: 're_test', from: 'x' }, { to: 'a', subject: 'S', text: 'T', html: 'H' }, 'k2', failing), /422/);
 });

@@ -19,8 +19,6 @@ export async function POST(request: Request) {
   if (body.data.tenants.length) {
     await db().update(schema.users).set({ usageDirty: true }).where(inArray(schema.users.tenant, body.data.tenants));
   }
-  // An email that could not be sent: the gateway keeps the batch and sends it again. Repeating the
-  // rest is harmless, and an email already sent is not sent twice.
-  const unsent = await recordUploadOutcomes(body.data.stored, body.data.full);
-  return unsent ? Response.json({ unsent }, { status: 503 }) : Response.json({});
+  await recordUploadOutcomes(body.data.stored, body.data.full); // an email that fails is retried by the scheduler
+  return Response.json({});
 }

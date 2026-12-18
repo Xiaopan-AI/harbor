@@ -192,7 +192,9 @@ test('edge: reports a tenant full on a refused upload and stored on a successful
   assert.deepEqual(e.marks.full, ['u_aaaaaaaaaaaaaaaa']);
   assert.equal((await fetch(`${e.url}/b/small`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
   assert.equal((await fetch(`${e.url}/b/small`, { method: 'DELETE', headers: e.auth })).status, 200);
-  assert.deepEqual(e.marks.stored, ['u_aaaaaaaaaaaaaaaa'], 'a delete is not an upload');
+  assert.equal((await fetch(`${e.url}/b?delete`, { method: 'POST', body: '<Delete/>', headers: e.auth })).status, 200);
+  assert.equal((await fetch(`${e.url}/b/k?uploads`, { method: 'POST', headers: e.auth })).status, 200);
+  assert.deepEqual(e.marks.stored, ['u_aaaaaaaaaaaaaaaa'], 'deletes and starting a multipart upload are not uploads');
   e.close();
 });
 
