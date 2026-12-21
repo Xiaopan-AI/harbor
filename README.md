@@ -63,7 +63,7 @@ harbr.one covers the part of S3 that backups need: buckets, upload, download, li
 - **Server-side copies are refused** (`aws s3 cp/mv` between two harbr.one paths). Upload the file again instead. Browser form uploads are refused too, and uploads must declare their size, which every common client does.
 - **ETags** are returned only to the key that uploaded an object, until the gateway restarts.
 - **Multipart uploads** must finish with the key that started them, and one in progress during a gateway update has to be resent.
-- **Browsing buckets** in the dashboard (click a bucket's name on Overview) is read-only and shows the first 1,000 entries of a folder. Use an S3 client to download, upload or delete.
+- **Browsing buckets** in the dashboard (click a bucket's name on Overview) is read-only and shows the first 1,000 entries of a folder. A folder's size counts everything inside it. Use an S3 client to download, upload or delete.
 - **Usage** in the dashboard is re-measured a few minutes after a write, and two keys of one account can disagree for up to 15 seconds after a change.
 - **One copy.** Data is stored once at the storage provider, with no replication.
 

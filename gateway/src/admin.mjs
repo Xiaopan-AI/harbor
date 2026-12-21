@@ -39,15 +39,21 @@ export function createAdmin({ config, keys }) {
       return {};
     },
     // One folder of a bucket for the dashboard's explorer: folders first, then files, at most LIST_MAX.
+    // A folder's size is everything under it. --fast-list fetches the whole subtree in one pCloud call.
     'POST /buckets/list': async (body) => {
       const env = cryptEnv(body);
       const folder = need(FOLDER, body.path ?? '', 'path');
-      const listing = await run(config, ['lsjson', `harbor_tenant:${need(BUCKET, body.name, 'bucket name')}/${folder}`, '--no-mimetype'], env);
+      const listing = await run(config, ['lsjson', `harbor_tenant:${need(BUCKET, body.name, 'bucket name')}/${folder}`, '-R', '--fast-list', '--no-mimetype'], env);
       if (listing.code !== 0 && listing.code !== 3) throw new Error(`rclone exited ${listing.code}`); // 3: gone, shown as empty
-      const all = listing.code === 0 ? JSON.parse(listing.stdout) : [];
-      all.sort((a, b) => b.IsDir - a.IsDir || (a.Name < b.Name ? -1 : a.Name > b.Name ? 1 : 0));
-      const entries = all.slice(0, LIST_MAX).map((e) => ({ name: e.Name, dir: e.IsDir, size: e.IsDir ? null : e.Size, modified: e.ModTime }));
-      return { entries, total: all.length };
+      const here = [], sizes = new Map();
+      for (const e of listing.code === 0 ? JSON.parse(listing.stdout) : []) {
+        const slash = e.Path.indexOf('/');
+        if (slash < 0) here.push(e);
+        else if (!e.IsDir) sizes.set(e.Path.slice(0, slash), (sizes.get(e.Path.slice(0, slash)) ?? 0) + e.Size);
+      }
+      here.sort((a, b) => b.IsDir - a.IsDir || (a.Name < b.Name ? -1 : a.Name > b.Name ? 1 : 0));
+      const entries = here.slice(0, LIST_MAX).map((e) => ({ name: e.Name, dir: e.IsDir, size: e.IsDir ? sizes.get(e.Name) ?? 0 : e.Size, modified: e.ModTime }));
+      return { entries, total: here.length };
     },
     // Also removes multipart debris left by interrupted uploads, which would count against quota.
     'POST /usage': async (body) => {

@@ -20,8 +20,8 @@ const crypt = (t: Tenant) => ({ tenant: t.tenant, wrappedPassword: t.wrappedPass
 export const invalidate = (target: { accessKeyId?: string; tenant?: string; measuredThrough?: string }) => call('/invalidate', target, 10_000);
 export const createBucket = (t: Tenant, name: string) => call('/buckets/create', { ...crypt(t), name });
 export const deleteBucket = (t: Tenant, name: string) => call('/buckets/delete', { ...crypt(t), name }, 3_600_000);
-export type FolderEntry = { name: string; dir: boolean; size: number | null; modified: string };
-/** One folder of a bucket ('' for its top), folders first; `total` counts entries past the gateway's cap too. */
+export type FolderEntry = { name: string; dir: boolean; size: number; modified: string };
+/** One folder of a bucket ('' for its top), folders first and sized by their contents; `total` counts entries past the gateway's cap too. */
 export const listFolder = (t: Tenant, name: string, path: string) =>
   call<{ entries: FolderEntry[]; total: number }>('/buckets/list', { ...crypt(t), name, path });
 
