@@ -5,7 +5,7 @@ import { and, count, eq, isNull } from 'drizzle-orm';
 import { signIn, signOut } from '@logto/next/server-actions';
 import { z } from 'zod';
 import { db, schema } from '@/db';
-import { createBucket, deleteBucket, invalidate, refreshUsage } from '@/lib/gateway';
+import { createBucket, deleteBucket, invalidate, listFolder, refreshUsage, type FolderEntry } from '@/lib/gateway';
 import { isBucketName, newAccessKeyId, newCryptPassword, newSecretAccessKey, newTenantId } from '@/lib/ids';
 import { audit } from '@/lib/internal';
 import { env } from '@/lib/env';
@@ -107,6 +107,17 @@ export async function deleteBucketAction(_: FormState, form: FormData): Promise<
   await audit(user.id, 'bucket.delete', { name });
   revalidatePath('/dashboard');
   return {};
+}
+
+export type FolderListing = { entries: FolderEntry[]; total: number } | { error: string };
+
+/** The dashboard's bucket explorer: one folder of one of the user's buckets. */
+export async function listFolderAction(bucket: string, path: string): Promise<FolderListing> {
+  const user = await requireTenant();
+  if (!user.buckets.some((b) => b.name === bucket)) return { error: 'That bucket does not exist.' };
+  try {
+    return await listFolder(user, bucket, path);
+  } catch { return { error: 'This folder could not be opened. Try again in a minute.' }; }
 }
 
 export type WaitlistState = { error?: string; email?: string; joined?: WaitlistSignup };
