@@ -70,6 +70,25 @@ table { width: 100%; border-collapse: separate; border-spacing: 0; }
 th, td { padding: 14px 16px; text-align: left; border-bottom: 1px solid var(--line); }
 tbody tr:last-child > * { border-bottom: 0; }
 thead th { font-size: 13px; font-weight: 500; color: var(--muted); }
+/* Overview's bucket explorer: opens in a row under its bucket. Names that open something are links in mono type. */
+.explore { min-height: 44px; display: inline-flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: var(--link); font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; cursor: pointer; }
+.explore:hover { color: var(--link-hover); }
+.explorer > td { padding: 8px 16px 16px; background: var(--paper); }
+.explorer .table-wrap { border-radius: 8px; }
+.explorer .num { width: 1%; white-space: nowrap; } /* sizes and dates take what they need; names get the rest */
+.explorer tbody :is(th, td) { padding-block: 11px; font-size: 14px; }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; font-size: 14px; }
+.crumbs [aria-current] { padding: 11px 0; outline-offset: 2px; }
+.entry { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; overflow-wrap: anywhere; }
+.entry > span { padding: 4px 0; }
+.explorer .when { display: none; white-space: nowrap; }
+.more { width: 100%; min-height: 44px; padding: 0 16px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--link); font: inherit; font-size: 14px; text-align: left; text-decoration: underline; cursor: pointer; }
+.buckets { min-width: 480px; }
+/* Phones: the bucket table fits the screen, so an open bucket does too; dates move under file names. */
+@media (max-width: 640px) {
+  .buckets { min-width: 0; } .buckets :is(th, td) { padding-inline: 12px; }
+  .explorer .wide { display: none; } .explorer .when { display: block; }
+}
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 /* Admin tables: cells keep to one line, so rows stay one height; the wrapper scrolls sideways on phones. Notes wrap. */
 .admin .table-wrap :is(th, td) { white-space: nowrap; }

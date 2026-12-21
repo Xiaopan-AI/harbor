@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { AppLink } from '../../analytics';
-import { DeleteBucket, NewBucket, UsageWarningSetting } from '../../forms';
+import { BucketRow } from '../../explorer';
+import { NewBucket, UsageWarningSetting } from '../../forms';
 import { env } from '@/lib/env';
 import { emailEnabled } from '@/lib/notify';
 import { formatBytes, quotaBytes } from '@/lib/quota';
@@ -23,7 +23,7 @@ export default async function Dashboard() {
             <span className="big">{usedValue}</span>
             <span className="muted" style={{ fontSize: 16 }}>{usedUnit} used of {formatBytes(quota)}</span>
           </div>
-          <Link className="btn primary" href="/billing">Add storage</Link>
+          <AppLink className="btn primary" href="/billing">Add storage</AppLink>
         </div>
         <div className="meter" role="img" aria-label={`${percent} percent of storage used`}><div style={{ width: `${percent}%` }} /></div>
         <div className="row between small muted">
@@ -54,17 +54,10 @@ export default async function Dashboard() {
           <p className="panel muted">No buckets yet. Create one here, or let your S3 client create it.</p>
         ) : (
           <div className="table-wrap">
-            <table style={{ minWidth: 480 }}>
+            <table className="buckets">
               <thead><tr><th scope="col">Name</th><th scope="col" className="num">Objects</th><th scope="col" className="num">Size</th><th scope="col"><span className="small" style={{ visibility: 'hidden' }}>Actions</span></th></tr></thead>
               <tbody>
-                {user.buckets.map((b) => (
-                  <tr key={b.name}>
-                    <th scope="row" className="mono" style={{ fontWeight: 500, fontSize: 14 }}>{b.name}</th>
-                    <td className="num">{b.objects.toLocaleString('en')}</td>
-                    <td className="num">{formatBytes(b.bytes)}</td>
-                    <td className="num"><DeleteBucket name={b.name} /></td>
-                  </tr>
-                ))}
+                {user.buckets.map((b) => <BucketRow key={b.name} bucket={b} />)}
               </tbody>
             </table>
           </div>

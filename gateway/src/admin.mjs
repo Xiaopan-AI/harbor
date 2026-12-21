@@ -5,6 +5,11 @@ import { BUCKET, TENANT, tokenEquals, unwrap } from './crypto.mjs';
 import { rcloneEnv, run, tenantEnv } from './rclone.mjs';
 
 const MAX_BODY = 64 * 1024;
+const LIST_MAX = 1000;
+// A folder inside a bucket, as the explorer builds it from names it was shown: empty for the
+// bucket itself, otherwise segments without control characters, never "." or "..", and no
+// leading, trailing or doubled slash. This keeps a listing inside its bucket.
+const FOLDER = /^(?:(?!\.\.?(?:\/|$))[^/\x00-\x1f]{1,255})(?:\/(?!\.\.?(?:\/|$))[^/\x00-\x1f]{1,255})*$|^$/;
 
 async function readJson(req) {
   let size = 0; const chunks = [];
@@ -32,6 +37,17 @@ export function createAdmin({ config, keys }) {
       const env = cryptEnv(body);
       await ok(await run(config, ['purge', `harbor_tenant:${need(BUCKET, body.name, 'bucket name')}`], env, 3_600_000));
       return {};
+    },
+    // One folder of a bucket for the dashboard's explorer: folders first, then files, at most LIST_MAX.
+    'POST /buckets/list': async (body) => {
+      const env = cryptEnv(body);
+      const folder = need(FOLDER, body.path ?? '', 'path');
+      const listing = await run(config, ['lsjson', `harbor_tenant:${need(BUCKET, body.name, 'bucket name')}/${folder}`, '--no-mimetype'], env);
+      if (listing.code !== 0 && listing.code !== 3) throw new Error(`rclone exited ${listing.code}`); // 3: gone, shown as empty
+      const all = listing.code === 0 ? JSON.parse(listing.stdout) : [];
+      all.sort((a, b) => b.IsDir - a.IsDir || (a.Name < b.Name ? -1 : a.Name > b.Name ? 1 : 0));
+      const entries = all.slice(0, LIST_MAX).map((e) => ({ name: e.Name, dir: e.IsDir, size: e.IsDir ? null : e.Size, modified: e.ModTime }));
+      return { entries, total: all.length };
     },
     // Also removes multipart debris left by interrupted uploads, which would count against quota.
     'POST /usage': async (body) => {

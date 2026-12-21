@@ -40,7 +40,7 @@ Transactional email (payment, quota and deletion warnings), automatic handling o
 - Treat the gateway's `/data` volume as sensitive: multipart uploads are spooled there unencrypted until they complete.
 - Treat logs as sensitive and set a retention period.
 - Protect the Stripe secret key like the database, and the administrator's Google account like both: whoever signs in as `SUPERADMIN_ACCOUNT` can refund customers and create invites and discount codes. Turn on two-factor sign-in for that account.
-- Google Tag Manager (`GTM_ID`) runs on every page except Access keys and the admin panel, and anyone who can publish to that container can run code on those pages, including the signed-in dashboard. Those two pages, where new secrets are shown and refunds are made, never load it, and they are entered and left with full page loads, so they never share a browser page with a running Tag Manager, even after the Back button. Limit who can publish to the container, and keep it to tags you trust.
+- Google Tag Manager (`GTM_ID`) runs on every page except Overview, Access keys and the admin panel, and anyone who can publish to that container can run code on those pages, including the signed-in Billing page. Those three pages, where customers' file and folder names, new secrets and refunds appear, never load it, and they are entered and left with full page loads, so they never share a browser page with a running Tag Manager, even after the Back button. Limit who can publish to the container, and keep it to tags you trust.
 - Run the containers unprivileged with dropped capabilities, and keep the base images' pinned digests current.
 
 ## Durability
