@@ -216,14 +216,17 @@ test('usage reports per-bucket size and object count', async () => {
 
 test('the dashboard explorer lists one folder at a time, inside the bucket only', async () => {
   assert.equal((await s3call('HBRA1AAAAAAAAAAAAAAA', 'PUT', '/backups/db/2026/a.sql', 'abc')).status, 200);
+  assert.equal((await s3call('HBRA1AAAAAAAAAAAAAAA', 'PUT', '/backups/db/b.sql', 'd')).status, 200);
   const top = await admin('/buckets/list', { tenant: A, ...tenants[A], name: 'backups' });
   assert.equal(top.status, 200);
   assert.deepEqual(top.body.entries.map(({ name, dir, size }) => ({ name, dir, size })),
-    [{ name: 'db', dir: true, size: null }, { name: 'dump.sql', dir: false, size: 12 }]); // folders first
+    [{ name: 'db', dir: true, size: 4 }, { name: 'dump.sql', dir: false, size: 12 }]); // folders first, sized by their contents
   assert.equal(top.body.total, 2);
   assert.match(top.body.entries[1].modified, /^\d{4}-\d\d-\d\dT/);
   const deep = await admin('/buckets/list', { tenant: A, ...tenants[A], name: 'backups', path: 'db/2026' });
   assert.deepEqual(deep.body.entries.map((e) => e.name), ['a.sql']);
+  assert.deepEqual((await admin('/buckets/list', { tenant: A, ...tenants[A], name: 'backups', path: 'db' })).body.entries.map(({ name, size }) => ({ name, size })),
+    [{ name: '2026', size: 3 }, { name: 'b.sql', size: 1 }]);
   assert.deepEqual((await admin('/buckets/list', { tenant: A, ...tenants[A], name: 'backups', path: 'gone' })).body, { entries: [], total: 0 });
   for (const path of ['..', '../x', 'db/..', '/db', 'db/', 'db//2026', './db', 'a\nb']) {
     assert.equal((await admin('/buckets/list', { tenant: A, ...tenants[A], name: 'backups', path })).status, 400, path);
