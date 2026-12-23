@@ -23,7 +23,7 @@ const schema = z.object({
   STRIPE_PORTAL_CONFIGURATION: z.string().startsWith('bpc_').optional(),
   // The waitlist's project (a LaunchList `prj_…` ID). With WAITLIST_API_KEY, the landing page shows
   // the waitlist form and the admin page lists it; unset or empty hides both.
-  WAITLIST_ID: z.string().trim().regex(/^(prj_[a-z0-9]+)?$/).transform((s) => s || undefined).optional(),
+  WAITLIST_ID: z.string().trim().regex(/^(prj_[A-Za-z0-9]+)?$/).transform((s) => s || undefined).optional(),
   // A LaunchList API key with the contacts read, write and delete scopes: signs people up, lists the
   // waitlist on the admin page and takes invited people off it.
   WAITLIST_API_KEY: z.string().trim().min(1).optional(),
