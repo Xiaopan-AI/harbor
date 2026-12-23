@@ -83,8 +83,8 @@ export const invites = pgTable('invites', {
   createdAt: at('created_at').notNull().defaultNow(),
   redeemedBy: uuid('redeemed_by').references(() => users.id, { onDelete: 'set null' }),
   redeemedAt: at('redeemed_at'),
-  // Sent to someone from the waitlist: their address (one invite each), their getwaitlist signup,
-  // and the invite email, pending until Resend takes it. Then they are offboarded from getwaitlist.
+  // Sent to someone from the waitlist: their address (one invite each), their waitlist signup,
+  // and the invite email, pending until Resend takes it. Then they are taken off the waitlist.
   email: text('email').unique(),
   waitlistUuid: text('waitlist_uuid'),
   emailPending: boolean('email_pending').notNull().default(false),

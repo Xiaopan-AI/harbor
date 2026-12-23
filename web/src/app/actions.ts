@@ -1,6 +1,8 @@
 'use server';
 import { revalidatePath } from 'next/cache';
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { isIP } from 'node:net';
 import { and, count, eq, isNull } from 'drizzle-orm';
 import { signIn, signOut } from '@logto/next/server-actions';
 import { z } from 'zod';
@@ -8,11 +10,10 @@ import { db, schema } from '@/db';
 import { createBucket, deleteBucket, invalidate, listFolder, refreshUsage, type FolderEntry } from '@/lib/gateway';
 import { isBucketName, newAccessKeyId, newCryptPassword, newSecretAccessKey, newTenantId } from '@/lib/ids';
 import { audit } from '@/lib/internal';
-import { env } from '@/lib/env';
 import { normalizeInviteCode } from '@/lib/invite-code';
 import { MAX_KEYS_PER_USER } from '@/lib/quota';
 import { logtoConfig, requireTenant, requireUser } from '@/lib/session';
-import { checkUsageWarning } from '@/lib/notify';
+import { checkUsageWarning, waitlistConfig } from '@/lib/notify';
 import { siteUrl } from '@/lib/site';
 import { WARN_PERCENTS } from '@/lib/storage-emails';
 import { joinWaitlist, refId, type WaitlistSignup } from '@/lib/waitlist';
@@ -122,17 +123,20 @@ export async function listFolderAction(bucket: string, path: string): Promise<Fo
 
 export type WaitlistState = { error?: string; email?: string; joined?: WaitlistSignup };
 
-/** The landing page's waitlist form. The waitlist ID stays here, so the form is the only way in. */
+/** The landing page's waitlist form. The waitlist's ID and key stay here, so the form is the only way in. */
 export async function joinWaitlistAction(_: WaitlistState, form: FormData): Promise<WaitlistState> {
-  const waitlistId = env().WAITLIST_ID;
-  if (!waitlistId) return { error: 'The waitlist is closed.' };
+  const wl = waitlistConfig();
+  if (!wl) return { error: 'The waitlist is closed.' };
   const typed = String(form.get('email') ?? '').trim();
   const email = z.email().safeParse(typed);
   if (!email.success) return { error: 'Enter a valid email address.', email: typed };
   // A field people never see: only bots fill it in. They are told they joined, so they do not retry.
   if (String(form.get('hp_field') ?? '')) return { joined: { email: email.data, verified: false, place: null, referralLink: null } };
   try {
-    return { joined: await joinWaitlist({ waitlistId, email: email.data, ref: refId(String(form.get('ref') ?? '')), siteUrl: siteUrl() }) };
+    // The visitor's address as the proxy in front of the app saw it; sent only when it is one, or the waitlist refuses the call.
+    const h = await headers();
+    const ip = (h.get('x-forwarded-for')?.split(',')[0] ?? h.get('x-real-ip') ?? '').trim();
+    return { joined: await joinWaitlist({ ...wl, email: email.data, ref: refId(String(form.get('ref') ?? '')), ip: isIP(ip) ? ip : undefined, siteUrl: siteUrl() }) };
   } catch (e) {
     console.error(e);
     return { error: 'You could not be added just now. Try again in a minute.', email: email.data };
