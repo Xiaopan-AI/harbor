@@ -6,7 +6,7 @@ import { decideRequestAction, deactivateCodeAction } from '../../admin-actions';
 import { CouponMaker, EmailCopyEditor, InviteMaker, RefundForm, WaitlistInviter } from '../../admin-forms';
 import { formatEuros, maxBlocksFor } from '@/lib/plans';
 import { day, formatBytes, quotaBytes } from '@/lib/quota';
-import { emailEnabled, waitlistAdmin } from '@/lib/notify';
+import { emailEnabled, waitlistConfig } from '@/lib/notify';
 import { listWaitlist, type WaitingSignup } from '@/lib/waitlist';
 import { requireAdmin } from '@/lib/session';
 import { percent, usageStats } from '@/lib/stats';
@@ -44,8 +44,8 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
     db().select({ waiting: count() }).from(u).where(isNull(u.tenant)),
     db().select().from(schema.emailTemplates),
   ]);
-  // The waitlist, when getwaitlist's API key is set; people already invited are marked with the day.
-  const wl = waitlistAdmin();
+  // The waitlist, when it is set up; people already invited are marked with the day.
+  const wl = waitlistConfig();
   let queue: WaitingSignup[] = [], waitlistError = false;
   const invited: Record<string, string> = {};
   if (wl) {
@@ -53,7 +53,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
     const rows = await db().select({ email: schema.invites.email, createdAt: schema.invites.createdAt }).from(schema.invites).where(isNotNull(schema.invites.email));
     for (const r of rows) invited[r.email!] = day(r.createdAt);
   }
-  // People invited but not yet offboarded (getwaitlist was unreachable) are left out of the list.
+  // People invited but not yet offboarded (the waitlist was unreachable) are left out of the list.
   const notInvited = queue.filter((w) => !invited[w.email]), stillListed = queue.length - notInvited.length;
   const usage = usageStats(groups);
   const all = usage[2];
@@ -161,15 +161,15 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
       {wl && (
         <section className="panel stack" aria-label="Waitlist">
           <h2>Waitlist</h2>
-          <p className="small muted">People waiting on getwaitlist, first in line first. Inviting someone creates an invite code, emails it to them, and takes them off the waitlist so everyone behind moves up. Only people who confirmed their email can be invited.</p>
+          <p className="small muted">People on the waitlist, first in line first. Inviting someone creates an invite code, emails it to them, and takes them off the waitlist so everyone behind moves up. Only people who confirmed their email can be invited.</p>
           {!emailEnabled() ? <p className="muted">Set RESEND_API_KEY to send invites.</p>
-            : waitlistError ? <p className="error">getwaitlist could not be reached, so the waitlist is not shown.</p>
+            : waitlistError ? <p className="error">The waitlist could not be reached, so it is not shown.</p>
             : notInvited.length ? <>
                 <WaitlistInviter waiting={notInvited.slice(0, 300)} open={notInvited.filter((w) => w.verified).length} />
                 {notInvited.length > 300 && <p className="small muted">Showing the first 300 of {notInvited.length} waiting.</p>}
               </>
             : <p className="muted">Nobody is waiting.</p>}
-          {stillListed > 0 && <p className="small muted">{stillListed} invited {stillListed === 1 ? 'person is' : 'people are'} still on getwaitlist; they are taken off within a few minutes.</p>}
+          {stillListed > 0 && <p className="small muted">{stillListed} invited {stillListed === 1 ? 'person is' : 'people are'} still on the waitlist; they are taken off within a few minutes.</p>}
         </section>
       )}
 

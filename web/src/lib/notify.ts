@@ -6,7 +6,7 @@ import { env } from './env';
 import { newInviteCode } from './ids';
 import { quotaBytes } from './quota';
 import { siteUrl } from './site';
-import { offboardSignups } from './waitlist';
+import { offboardSignups, type WaitlistConfig } from './waitlist';
 import { EMAIL_KINDS, EXPIRY_NOTICE_MS, FULL_EMAIL_GAP_MS, renderEmail, usageWarningStep, type EmailCopy, type EmailFacts, type EmailKind } from './storage-emails';
 
 /** Email is sent only when RESEND_API_KEY is set; without it every notice below is skipped, not queued. */
@@ -133,10 +133,10 @@ export async function warnExpiringKeys() {
 
 // ---- Invites from the waitlist ----
 
-/** The admin page can list and invite the waitlist when getwaitlist's API key is set too. */
-export const waitlistAdmin = () => {
+/** The waitlist is on (signups, and the admin page's list) when both its ID and API key are set. */
+export const waitlistConfig = (): WaitlistConfig | null => {
   const { WAITLIST_ID: waitlistId, WAITLIST_API_KEY: apiKey } = env();
-  return waitlistId !== undefined && apiKey ? { waitlistId, apiKey } : null;
+  return waitlistId && apiKey ? { waitlistId, apiKey } : null;
 };
 
 type Invite = typeof schema.invites.$inferSelect;
@@ -148,9 +148,9 @@ async function deliverInvite(invite: Invite) {
   await db().update(invites).set({ emailPending: false, emailedAt: new Date() }).where(eq(invites.code, invite.code));
 }
 
-/** Offboards invited people whose email went out, so they leave the queue; retried until getwaitlist takes it. */
+/** Offboards invited people whose email went out, so they leave the queue; retried until the waitlist takes it. */
 async function offboardInvited() {
-  const wl = waitlistAdmin();
+  const wl = waitlistConfig();
   if (!wl) return;
   const invites = schema.invites;
   const due = await db().select({ code: invites.code, uuid: invites.waitlistUuid }).from(invites)

@@ -6,6 +6,7 @@ import { WaitlistForm } from './forms';
 import { JsonLd, SiteFooter, SiteHeader } from './site';
 import { currentUser } from '@/lib/session';
 import { env } from '@/lib/env';
+import { waitlistConfig } from '@/lib/notify';
 import { absolute, SITE_DESCRIPTION, SITE_NAME } from '@/lib/site';
 import { refId } from '@/lib/waitlist';
 
@@ -26,9 +27,9 @@ const FAQ = [
   { q: 'What is harbr.one not for?', a: 'It is made for backups only: it does not host websites or public files. It keeps one copy and cannot lock backups against deletion, so keep a second copy of anything irreplaceable.' },
 ];
 
-export default async function Landing({ searchParams }: { searchParams: Promise<{ ref_id?: string | string[] }> }) {
+export default async function Landing({ searchParams }: { searchParams: Promise<{ ref?: string | string[] }> }) {
   if (await currentUser()) redirect('/dashboard');
-  const waitlist = env().WAITLIST_ID !== undefined;
+  const waitlist = waitlistConfig() !== null;
   return (
     <div className="site">
       <SiteHeader />
@@ -56,7 +57,7 @@ secret     shown once, then gone`}</div>
               <h2 id="waitlist-heading">No invite yet? Get on the waitlist.</h2>
               <p>Leave your email and we'll send you an invite code as soon as a spot opens.</p>
             </div>
-            <WaitlistForm refId={refId((await searchParams).ref_id)} />
+            <WaitlistForm refId={refId((await searchParams).ref)} />
           </section>
         )}
         <section className="features" aria-label="What you get">

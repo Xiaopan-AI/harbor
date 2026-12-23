@@ -6,7 +6,7 @@ import { db, schema } from '@/db';
 import { newInviteCode } from '@/lib/ids';
 import { forgetWaitlistCount } from '@/lib/admin-counts';
 import { audit } from '@/lib/internal';
-import { emailEnabled, inviteFromWaitlist, waitlistAdmin } from '@/lib/notify';
+import { emailEnabled, inviteFromWaitlist, waitlistConfig } from '@/lib/notify';
 import { formatEuros, planTotal } from '@/lib/plans';
 import { requireAdmin } from '@/lib/session';
 import { COPY_FIELDS, COPY_MAX, EMAIL_KINDS, isEmailKind, type EmailCopy } from '@/lib/storage-emails';
@@ -132,12 +132,12 @@ export async function saveEmailCopyAction(_: AdminState, form: FormData): Promis
 /** Invites people from the waitlist: the ticked ones, or the next N in line. Only confirmed signups. */
 export async function inviteWaitlistAction(_: AdminState, form: FormData): Promise<AdminState> {
   const admin = await requireAdmin();
-  const wl = waitlistAdmin();
+  const wl = waitlistConfig();
   if (!wl || !emailEnabled()) return { error: 'Inviting from the waitlist needs WAITLIST_ID, WAITLIST_API_KEY and RESEND_API_KEY.' };
   let waiting;
   try { waiting = await listWaitlist(wl); } catch (error) {
     console.error(error);
-    return { error: 'getwaitlist could not be reached. Try again in a moment.' };
+    return { error: 'The waitlist could not be reached. Try again in a moment.' };
   }
   const known = new Set((await db().select({ email: schema.invites.email }).from(schema.invites)).map((r) => r.email));
   const open = waiting.filter((w) => w.verified && !known.has(w.email));

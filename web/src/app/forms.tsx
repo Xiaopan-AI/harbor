@@ -51,7 +51,7 @@ function CopyButton({ value }: { value: string }) {
   );
 }
 
-/** The landing page's waitlist band. `refId` is the ?ref_id= of whoever shared the link, if any. */
+/** The landing page's waitlist band. `refId` is the ?ref= of whoever shared the link, if any. */
 export function WaitlistForm({ refId }: { refId?: string }) {
   const [state, action, pending] = useActionState(joinWaitlistAction, {} as WaitlistState);
   const [closed, setClosed] = useState<WaitlistState['joined']>();
