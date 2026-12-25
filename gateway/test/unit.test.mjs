@@ -325,7 +325,7 @@ test('edge: the trash is neither listed nor reachable over S3', async () => {
   let hits = 0;
   const list = '<ListAllMyBucketsResult><Buckets><Bucket><Name>.trash</Name><CreationDate>x</CreationDate></Bucket>'
     + '<Bucket><Name>backups</Name><CreationDate>x</CreationDate></Bucket></Buckets></ListAllMyBucketsResult>';
-  const e = await edgeWith((req, res) => { hits++; res.writeHead(200, { 'content-length': Buffer.byteLength(list) }); res.end(list); }, active());
+  const e = await edgeWith((req, res) => { hits++; res.writeHead(200); res.write(list.slice(0, 40)); res.end(list.slice(40)); }, active()); // chunked
   const listed = await (await fetch(`${e.url}/`, { headers: e.auth })).text();
   assert.match(listed, /<Name>backups<\/Name>/);
   assert.doesNotMatch(listed, /\.trash/);

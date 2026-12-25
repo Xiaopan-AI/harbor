@@ -152,7 +152,8 @@ export function createEdge({ keys, activity, signedByHolder, storage, upstreamPo
           up.on('data', (chunk) => chunks.push(chunk));
           up.on('end', () => {
             const out = Buffer.from(rewrite(Buffer.concat(chunks).toString('utf8')));
-            if (!res.destroyed) { res.writeHead(up.statusCode, { ...up.headers, 'content-length': out.length }); res.end(out); }
+            const { 'transfer-encoding': _, ...headers } = up.headers; // sent whole now, with its length
+            if (!res.destroyed) { res.writeHead(up.statusCode, { ...headers, 'content-length': out.length }); res.end(out); }
             resolve(result);
           });
           up.on('error', reject);
