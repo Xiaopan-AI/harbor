@@ -794,6 +794,10 @@ test('trash: moves into one deletion folder, then removes the folders that empti
   const runs = [];
   const notEmpty = new Set(['db']);
   const runImpl = async (_config, args) => {
+    if (args[0] === 'lsjson') {
+      const name = args[2].split(':')[1];
+      return name.endsWith('/gone') ? { code: 3 } : { code: 0, stdout: JSON.stringify({ IsDir: name.endsWith('/folder') }) };
+    }
     runs.push(args.filter((a) => !a.startsWith('/')));
     if (args[0] === 'rmdir') return { code: notEmpty.has(args[1].split(':')[1].slice('b/'.length)) ? 1 : 0 };
     return { code: args[0] === 'moveto' && args[1].endsWith('/gone') ? 3 : 0 };
@@ -804,7 +808,11 @@ test('trash: moves into one deletion folder, then removes the folders that empti
   assert.deepEqual(runs.slice(1), [['rmdir', 'harbor_tenant:b/db/2026'], ['rmdir', 'harbor_tenant:b/db']], 'stops at a folder that is not empty');
   runs.length = 0;
   await storage.toTrash({}, 'b', ['gone']);
-  assert.equal(runs.length, 1, 'an object that is not there is no error, and has no folder');
+  assert.equal(runs.length, 0, 'an object that is not there is no error, and nothing is moved');
+  await storage.toTrash({}, 'b', ['folder']);
+  assert.equal(runs.length, 0, 'a folder of that name is not the object: what is under it stays');
+  assert.equal(await storage.exists({}, 'b', 'folder'), false);
+  assert.equal(await storage.exists({}, 'b', 'x/1'), true);
   runs.length = 0;
   await storage.toTrash({}, 'b', ['x/1', 'x/2', 'top']);
   assert.equal(runs[0][0], 'move');

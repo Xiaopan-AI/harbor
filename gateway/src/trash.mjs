@@ -70,6 +70,13 @@ export function createStorage({ config, webUrl, token, fetchImpl = fetch, runImp
       if ((await runImpl(config, ['rmdir', `harbor_tenant:${bucket}/${folder}`], env)).code !== 0) done.add(folder);
     }
   }
+  // An object, in S3 terms: a file. A folder of the same name holds other objects and is not one.
+  async function isObject(env, bucket, key) {
+    const result = await runImpl(config, ['lsjson', '--stat', `harbor_tenant:${bucket}/${key}`], env);
+    if (result.code === 0) return !JSON.parse(result.stdout).IsDir;
+    if (missing(result)) return false;
+    throw new Error(`rclone exited ${result.code}`);
+  }
   return {
     async open(accessKeyId, request, body = null) {
       const c = await credentialsOf({ webUrl, token, fetchImpl }, accessKeyId);
@@ -79,16 +86,13 @@ export function createStorage({ config, webUrl, token, fetchImpl = fetch, runImp
     },
     // Asked of the storage itself, not of rclone's per-key directory cache, so an object another key
     // wrote a moment ago is seen too.
-    async exists(env, bucket, key) {
-      const result = await runImpl(config, ['lsjson', '--stat', `harbor_tenant:${bucket}/${key}`], env);
-      if (result.code === 0) return true;
-      if (missing(result)) return false;
-      throw new Error(`rclone exited ${result.code}`);
-    },
+    exists: isObject,
     /** Moves the objects of `bucket` that exist among `keys` into one new deletion folder. */
     async toTrash(env, bucket, keys) {
       const into = `harbor_tenant:${TRASH}/${stamp(now())}/${bucket}`;
       if (keys.length === 1) {
+        // moveto on a folder would move everything under it: only a file is moved.
+        if (!(await isObject(env, bucket, keys[0]))) return;
         const result = await runImpl(config, ['moveto', `harbor_tenant:${bucket}/${keys[0]}`, `${into}/${keys[0]}`], env, 3_600_000);
         if (result.code !== 0 && !missing(result)) throw new Error(`rclone exited ${result.code}`);
         return removeEmptyParents(env, bucket, keys);
