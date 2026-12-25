@@ -39,20 +39,26 @@ export function createAdmin({ config, keys }) {
       return {};
     },
     // One folder of a bucket for the dashboard's explorer: folders first, then files, at most LIST_MAX.
-    // A folder's size is everything under it. --fast-list fetches the whole subtree in one pCloud call.
+    // A folder's size is everything under it, and its modified time that of its newest file (its own
+    // when empty). --fast-list fetches the whole subtree in one pCloud call.
     'POST /buckets/list': async (body) => {
       const env = cryptEnv(body);
       const folder = need(FOLDER, body.path ?? '', 'path');
       const listing = await run(config, ['lsjson', `harbor_tenant:${need(BUCKET, body.name, 'bucket name')}/${folder}`, '-R', '--fast-list', '--no-mimetype'], env);
       if (listing.code !== 0 && listing.code !== 3) throw new Error(`rclone exited ${listing.code}`); // 3: gone, shown as empty
-      const here = [], sizes = new Map();
+      const here = [], sizes = new Map(), latest = new Map();
       for (const e of listing.code === 0 ? JSON.parse(listing.stdout) : []) {
         const slash = e.Path.indexOf('/');
         if (slash < 0) here.push(e);
-        else if (!e.IsDir) sizes.set(e.Path.slice(0, slash), (sizes.get(e.Path.slice(0, slash)) ?? 0) + e.Size);
+        else if (!e.IsDir) {
+          const top = e.Path.slice(0, slash);
+          sizes.set(top, (sizes.get(top) ?? 0) + e.Size);
+          // Parsed, not compared as text: ModTime offsets and fraction digits vary.
+          if (!(Date.parse(latest.get(top)) >= Date.parse(e.ModTime))) latest.set(top, e.ModTime);
+        }
       }
       here.sort((a, b) => b.IsDir - a.IsDir || (a.Name < b.Name ? -1 : a.Name > b.Name ? 1 : 0));
-      const entries = here.slice(0, LIST_MAX).map((e) => ({ name: e.Name, dir: e.IsDir, size: e.IsDir ? sizes.get(e.Name) ?? 0 : e.Size, modified: e.ModTime }));
+      const entries = here.slice(0, LIST_MAX).map((e) => ({ name: e.Name, dir: e.IsDir, size: e.IsDir ? sizes.get(e.Name) ?? 0 : e.Size, modified: e.IsDir ? latest.get(e.Name) ?? e.ModTime : e.ModTime }));
       return { entries, total: here.length };
     },
     // Also removes multipart debris left by interrupted uploads, which would count against quota.
