@@ -274,6 +274,10 @@ test('a read-and-write key\'s deletes and overwrites go to the trash, which only
   assert.equal((await admin('/trash/purge', { tenant: A, ...tenants[A] })).body.purged, 0, 'nothing is 30 days old');
   const after = await trashed();
   assert.deepEqual([...after.keys()], ['c.sql']);
+  const [cFolder] = after.get('c.sql');
+  assert.deepEqual((await admin('/trash/restore', { tenant: A, ...tenants[A], path: cFolder, dir: true })).body, { left: 0 }, 'a whole deletion');
+  assert.deepEqual((await admin('/buckets/list', { tenant: A, ...tenants[A], name: 'trash-test' })).body.entries.map((e) => e.name).sort(), ['a.sql', 'c.sql', 'dir']);
+  assert.equal((await trashed()).size, 0);
   assert.equal((await s3call('HBRB1BBBBBBBBBBBBBBB', 'GET', '/trash-test/dir/b.sql')).status, 404, 'another tenant');
 
   assert.equal((await admin('/trash/delete', { tenant: A, ...tenants[A] })).status, 200, 'empty the trash');

@@ -79,11 +79,21 @@ export function createAdmin({ config, keys }) {
     'POST /trash/restore': async (body) => {
       const env = cryptEnv(body);
       const item = need(IN_DELETION, body.path, 'path');
-      const back = item.split('/').slice(1).join('/'); // without the deletion folder; '' for all of it
-      const args = body.dir ? ['move', `harbor_tenant:${TRASH}/${item}`, `harbor_tenant:${back}`, '--delete-empty-src-dirs']
-        : ['moveto', `harbor_tenant:${TRASH}/${item}`, `harbor_tenant:${back}`];
-      const result = await run(config, [...args, '--ignore-existing'], env, 3_600_000);
-      if (result.code !== 0 && result.code !== 3 && result.code !== 4) throw new Error(`rclone exited ${result.code}`);
+      // A whole deletion is restored bucket by bucket: moving it onto the storage root, which holds
+      // the trash itself, is an overlapping move that rclone refuses.
+      let items = [item];
+      if (!item.includes('/')) {
+        const buckets = await run(config, ['lsjson', `harbor_tenant:${TRASH}/${item}`, '--dirs-only'], env);
+        if (buckets.code !== 0 && buckets.code !== 3) throw new Error(`rclone exited ${buckets.code}`);
+        items = buckets.code === 0 ? JSON.parse(buckets.stdout).map((d) => `${item}/${d.Name}`) : [];
+      }
+      for (const one of items) {
+        const back = one.split('/').slice(1).join('/'); // where it was: the path without the deletion folder
+        const args = body.dir ? ['move', `harbor_tenant:${TRASH}/${one}`, `harbor_tenant:${back}`, '--delete-empty-src-dirs']
+          : ['moveto', `harbor_tenant:${TRASH}/${one}`, `harbor_tenant:${back}`];
+        const result = await run(config, [...args, '--ignore-existing'], env, 3_600_000);
+        if (result.code !== 0 && result.code !== 3 && result.code !== 4) throw new Error(`rclone exited ${result.code}`);
+      }
       const rest = await run(config, ['lsjson', `harbor_tenant:${TRASH}/${item}`, ...(body.dir ? ['-R', '--files-only'] : ['--stat'])], env);
       const left = rest.code !== 0 ? 0 : body.dir ? JSON.parse(rest.stdout).length : 1;
       await run(config, ['rmdirs', `harbor_tenant:${TRASH}/${item.split('/')[0]}`], env); // folders the restore emptied
