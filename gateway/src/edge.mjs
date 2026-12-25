@@ -252,7 +252,7 @@ export function createEdge({ keys, activity, signedByHolder, storage, upstreamPo
     const access = state && accessOf(state);
     const deleting = access === 'write' && softDeletes(req.method, url);
     if (state && !decide({ method: req.method, headers: req.headers, url }, id, state)
-      && (deleting || (access === 'write' && mayReplace(req.method, url) && !url.searchParams.has('uploads')) || (access === 'append' && mayReplace(req.method, url)))
+      && (deleting || (access === 'write' && mayReplace(req.method, url) && objectRoute(url) !== 'uploads') || (access === 'append' && mayReplace(req.method, url)))
       && !(req.method === 'POST' && completes.has(`${state.tenant}\n${url.pathname}\n${url.searchParams.get('uploadId')}`))) { // a retried completion replays its answer
       if ((inFlight.get(id) ?? 0) + (probing.get(id) ?? 0) >= MAX_CONCURRENT_PER_KEY) return sendError(req, res, refuse(503, 'SlowDown', 'Too many concurrent requests for this access key.'));
       probing.set(id, (probing.get(id) ?? 0) + 1);

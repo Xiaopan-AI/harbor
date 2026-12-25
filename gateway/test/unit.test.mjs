@@ -427,6 +427,9 @@ test('edge: an upload over an object trashes the old version first; a new name i
   assert.equal((await fetch(`${e.url}/b/p?partNumber=1&uploadId=u`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
   assert.equal(storage.calls.filter((c) => c[0] === 'exists').length, 2, 'parts are not checked');
   assert.deepEqual(order, ['upstream /b/old', 'upstream /b/new', 'upstream /b/p?partNumber=1&uploadId=u']);
+  storage.objects.add('b/old');
+  assert.equal((await fetch(`${e.url}/b/old?uploadId=u2&uploads`, { method: 'POST', body: '<x/>', headers: e.auth })).status, 200);
+  assert.deepEqual(storage.calls.filter((c) => c[0] === 'toTrash').at(-1), ['toTrash', 'b', ['old']], 'a completion that also names ?uploads is still a completion');
   e.close();
 });
 
