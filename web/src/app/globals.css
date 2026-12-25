@@ -144,6 +144,9 @@ dialog::backdrop { background: rgb(16 22 28 / 0.45); }
 .faq dl { margin: 0; display: flex; flex-direction: column; gap: 28px; }
 .faq dt { font-weight: 600; margin-bottom: 6px; }
 .faq dd { margin: 0; }
+/* Third-party badges: one height whatever their size, and grayscale whatever their colours. */
+.badges { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 16px 24px; border-top: 1px solid var(--line); padding-top: 40px; filter: grayscale(1); opacity: 0.7; }
+.badges img { display: block; height: 40px; width: auto; }
 
 /* Resources: index and articles. */
 .nowrap { white-space: nowrap; }
