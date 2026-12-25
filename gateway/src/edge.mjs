@@ -64,6 +64,18 @@ export function mayReplace(method, url) {
 export const softDeletes = (method, url) => (method === 'DELETE' && /^\/[^/]+\/./.test(url.pathname) && !url.searchParams.has('uploadId'))
   || (method === 'POST' && url.searchParams.has('delete'));
 
+/**
+ * Whether rclone reads the same path the edge checked. Its S3 router decodes the raw path and strips
+ * leading slashes; the edge's URL also resolves "." and ".." and keeps "%2F" encoded. Any spelling on
+ * which the two differ (such as "/%2F.trash" or "//.trash") is refused rather than interpreted.
+ */
+export function samePath(raw, url) {
+  try {
+    const upstream = `/${decodeURIComponent(raw.split('?')[0]).replace(/^\/+/, '')}`;
+    return upstream === decodeURIComponent(url.pathname) && !raw.startsWith('//');
+  } catch { return false; }
+}
+
 /** The bucket and object key a path-style request names, decoded; key is null for the bucket itself. null: undecodable. */
 export function target(url) {
   const m = /^\/([^/]+)(?:\/(.+))?$/.exec(url.pathname);
@@ -190,6 +202,7 @@ export function createEdge({ keys, activity, signedByHolder, storage, upstreamPo
     try { url = new URL(req.url, 'http://edge.invalid'); } catch {
       return sendError(req, res, refuse(400, 'InvalidURI', 'The request target could not be parsed.'));
     }
+    if (!samePath(req.url, url)) return sendError(req, res, refuse(400, 'InvalidURI', 'Paths with encoded or repeated slashes, or "." and ".." segments, are not supported.'));
     // The disk check comes before the key state is read: nothing may await between reading that
     // state and reserving quota, or a measurement acknowledged in between would pair an old
     // allowance with a cleared ledger.

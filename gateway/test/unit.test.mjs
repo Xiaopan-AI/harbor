@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigError, loadConfig } from '../src/config.mjs';
 import { tokenEquals, unwrap, wrap } from '../src/crypto.mjs';
-import { accessKeyId, bodyCap, createEdge, decide, declaredLength, hideDotBuckets, mayReplace, softDeletes, storesObject, target } from '../src/edge.mjs';
+import { accessKeyId, bodyCap, createEdge, decide, declaredLength, hideDotBuckets, mayReplace, samePath, softDeletes, storesObject, target } from '../src/edge.mjs';
 import { accessOf, createActivity, createKeyCache, createLedger, createSignatureCheck } from '../src/keys.mjs';
 import { verifySigV4 } from '../src/sigv4.mjs';
 import { createStorage, deleteResult, parseDeleteRequest, payloadMatches, stamp, stampTime, STAMP } from '../src/trash.mjs';
@@ -343,6 +343,26 @@ test('edge: the trash is neither listed nor reachable over S3', async () => {
   assert.equal((await fetch(`${e.url}/.trash/x`, { method: 'DELETE', headers: e.auth })).status, 404);
   assert.equal(hits, 1);
   assert.equal(hideDotBuckets('<Bucket><Name>a</Name></Bucket>'), '<Bucket><Name>a</Name></Bucket>');
+  e.close();
+});
+
+test('samePath: only spellings rclone reads the same way pass', () => {
+  const ok = (raw) => samePath(raw, new URL(raw, 'http://edge.invalid'));
+  for (const raw of ['/', '/b', '/b/k', '/b/a%20b.sql?x-id=PutObject', '/b/a%2Fb', '/b/k%C3%A9']) assert.equal(ok(raw), true, raw);
+  for (const raw of ['/%2f.trash', '/%2F.trash/x', '//.trash', '/b/x/../y', '/b/./k', '/b/%2e%2e/k', '/b/%E0%A4%A']) assert.equal(ok(raw), false, raw);
+});
+
+test('edge: alternate spellings of the trash are refused before rclone', async () => {
+  let hits = 0;
+  const e = await edgeWith((_req, res) => { hits++; res.end(); }, active());
+  for (const path of ['/%2f.trash?list-type=2', '/%2F.trash/20261225T000000000Z-abcd/b/k']) {
+    const status = await new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: e.port, path, headers: e.auth }, (res) => { res.resume(); resolve(res.statusCode); });
+      req.on('error', reject); req.end();
+    });
+    assert.equal(status, 400, path);
+  }
+  assert.equal(hits, 0);
   e.close();
 });
 
