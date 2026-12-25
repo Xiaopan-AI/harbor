@@ -6,7 +6,7 @@ LABEL org.opencontainers.image.title="Harbor gateway" \
       org.opencontainers.image.description="Multi-user S3 gateway: rclone serve s3 behind a deny-only edge proxy" \
       org.opencontainers.image.source="https://github.com/Xiaopan-AI/harbor" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.version="0.3.0"
+      org.opencontainers.image.version="0.3.1"
 
 ENV NODE_ENV=production
 RUN apt-get update \
