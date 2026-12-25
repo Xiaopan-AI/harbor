@@ -4,7 +4,7 @@ import http from 'node:http';
 import { statfs } from 'node:fs/promises';
 import { ACCESS_KEY_ID } from './crypto.mjs';
 import { accessOf } from './keys.mjs';
-import { deleteResult, parseDeleteRequest } from './trash.mjs';
+import { deleteResult, parseDeleteRequest, payloadMatches } from './trash.mjs';
 
 const MAX_CONCURRENT_PER_KEY = 32;
 const COMPLETE_REPLAY_MS = 10 * 60_000;
@@ -225,17 +225,20 @@ export function createEdge({ keys, activity, signedByHolder, storage, upstreamPo
       try {
         const where = target(url);
         if (!where) return sendError(req, res, refuse(400, 'InvalidURI', 'The object name could not be decoded.'));
+        // The signature is checked before any body is waited for, so only the key's holder can hold
+        // a slot open; it covers the body's declared hash, which the body is checked against after.
+        let env;
+        try { env = await storage.open(id, { method: req.method, rawUrl: req.url, headers: req.headers }); } catch (error) { return unavailable(error); }
+        if (!env) return sendError(req, res, refuse(403, 'SignatureDoesNotMatch', 'The request signature does not match the access key.'));
         let batch = null; // a DeleteObjects request: its body is read here, as rclone never sees it
         if (deleting && req.method === 'POST') {
           if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();
           const body = await readBody(req, MAX_DELETE_BODY).catch(() => null);
+          if (body && !payloadMatches(req.headers, body)) return sendError(req, res, refuse(400, 'XAmzContentSHA256Mismatch', 'The body does not match its signed hash.'));
           const parsed = body && parseDeleteRequest(body.toString('utf8'));
           if (!parsed) return sendError(req, res, refuse(400, 'MalformedXML', 'The delete request could not be read.'));
           batch = { body, ...parsed };
         }
-        let env;
-        try { env = await storage.open(id, { method: req.method, rawUrl: req.url, headers: req.headers }, batch?.body ?? null); } catch (error) { return unavailable(error); }
-        if (!env) return sendError(req, res, refuse(403, 'SignatureDoesNotMatch', 'The request signature does not match the access key.'));
         const objects = batch ? batch.keys : [where.key];
         // These names reach rclone's command line and its newline-separated file list, where a "." or
         // ".." segment would name another place and a line break would split one name in two.

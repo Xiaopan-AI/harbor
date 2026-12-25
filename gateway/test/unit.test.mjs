@@ -171,7 +171,7 @@ async function edgeWith(upstreamHandler, state = active(), options = {}) {
   const edge = createEdge({ keys, storage: fakeStorage(), ...options, activity: { used: (k) => marks.used.push(k), wrote: (t) => marks.wrote.push(t), full: (t) => marks.full.push(t), stored: (t) => marks.stored.push(t) },
     upstreamPort: upstream.address().port, tempDir: dir });
   await new Promise((r) => edge.listen(0, '127.0.0.1', r));
-  const authFor = (id) => ({ authorization: `AWS4-HMAC-SHA256 Credential=${id}/20261215/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=ab` });
+  const authFor = (id) => ({ authorization: `AWS4-HMAC-SHA256 Credential=${id}/20261215/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=ab`, 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' });
   const auth = authFor(ID);
   return { keys, authFor, port: edge.address().port, url: `http://127.0.0.1:${edge.address().port}`, auth, marks, close: () => { edge.close(); upstream.close(); edge.closeAllConnections(); upstream.closeAllConnections(); } };
 }
@@ -376,7 +376,8 @@ test('edge: a read-and-write key\'s deletes go to the trash and are answered wit
   assert.equal(many.status, 200);
   assert.match(await many.text(), /<Deleted><Key>a<\/Key><\/Deleted><Deleted><Key>c<\/Key><\/Deleted>/);
   assert.deepEqual(storage.calls.filter((c) => c[0] === 'toTrash'), [['toTrash', 'b', ['k']], ['toTrash', 'b', ['a', 'c']]]);
-  assert.equal(storage.calls.find((c) => c[0] === 'open' && c[2] === 'POST')[3], body, 'the body is checked against the signature');
+  const swapped = await fetch(`${e.url}/b?delete`, { method: 'POST', body, headers: { ...e.auth, 'x-amz-content-sha256': '0'.repeat(64) } });
+  assert.equal(swapped.status, 400, 'a body that is not the signed one');
   assert.equal(hits, 0);
   assert.deepEqual(e.marks.wrote, ['u_aaaaaaaaaaaaaaaa', 'u_aaaaaaaaaaaaaaaa']);
   assert.equal((await fetch(`${e.url}/b/k?uploadId=u`, { method: 'DELETE', headers: e.auth })).status, 200, 'aborting an upload goes to rclone');
@@ -411,11 +412,12 @@ test('edge: unsigned or failing storage operations are refused, and nothing is f
   const broken = { ...fakeStorage(), async open() { throw new Error('web down'); } };
   const f = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage: broken });
   assert.equal((await fetch(`${f.url}/b/k`, { method: 'PUT', body: 'x', headers: f.auth })).status, 503);
-  assert.equal((await fetch(`${f.url}/b?delete`, { method: 'POST', body: 'not xml', headers: f.auth })).status, 400);
+  assert.equal((await fetch(`${f.url}/b?delete`, { method: 'POST', body: 'not xml', headers: f.auth })).status, 503, 'the signature is checked first');
   const gStorage = fakeStorage();
   const g = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage: gStorage });
   assert.equal((await fetch(`${g.url}/b?delete`, { method: 'POST', body: '<Delete><Object><Key>a/../../c</Key></Object></Delete>', headers: g.auth })).status, 400, 'a ".." segment');
   assert.equal((await fetch(`${g.url}/b?delete`, { method: 'POST', body: '<Delete><Object><Key>x//y</Key></Object></Delete>', headers: g.auth })).status, 400);
+  assert.equal((await fetch(`${g.url}/b?delete`, { method: 'POST', body: 'not xml', headers: g.auth })).status, 400);
   const split = await fetch(`${g.url}/b?delete`, { method: 'POST', body: '<Delete><Object><Key>a&#10;b</Key></Object><Object><Key>c</Key></Object></Delete>', headers: g.auth });
   assert.equal(split.status, 400, 'a line break inside a key');
   assert.equal(gStorage.calls.some((c) => c[0] === 'toTrash'), false, 'nothing is moved');
@@ -482,6 +484,17 @@ test('edge: a completion that outlives its client keeps the object locked until 
   finish();
   await new Promise((r) => setTimeout(r, 50));
   assert.equal((await fetch(`${e.url}/b/k`, { method: 'PUT', body: 'y', headers: e.auth })).status, 200);
+  e.close();
+});
+
+test('edge: a batch delete is refused for a bad signature before its body arrives', async () => {
+  const e = await edgeWith((_req, res) => res.end(), active(), { storage: fakeStorage({ signed: false }) });
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request(`${e.url}/b?delete`, { method: 'POST', headers: e.auth }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject);
+    req.write('<Delete><Object>'); // and never finishes
+  });
+  assert.equal(status, 403);
   e.close();
 });
 
@@ -772,7 +785,7 @@ test('edge: a chunked batch delete is read whole and not held to the upload body
     req.write(xml); req.end(); // no Content-Length: sent with chunked transfer encoding
   });
   assert.equal(status, 200);
-  assert.equal(storage.calls.find((c) => c[0] === 'open')[3], xml);
+  assert.ok(storage.calls.some((c) => c[0] === 'open'));
   assert.equal(storage.calls.find((c) => c[0] === 'toTrash')[2].length, 200);
   e.close();
 });

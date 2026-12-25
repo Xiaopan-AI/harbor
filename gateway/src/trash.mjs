@@ -63,8 +63,8 @@ export function payloadMatches(headers, body) {
 
 /**
  * The edge's own storage operations for one access key. `open` checks the request was signed by the
- * key's holder (and, for a body the edge reads, that the body is the signed one) and returns the
- * account's rclone environment; null when it was not. The secret and passwords are fetched for each
+ * key's holder (a body the edge reads is checked against its signed hash with payloadMatches) and
+ * returns the account's rclone environment; null when it was not. The secret and passwords are fetched for each
  * call and not kept.
  */
 export function createStorage({ config, webUrl, token, fetchImpl = fetch, runImpl = run, now = Date.now }) {
@@ -87,10 +87,9 @@ export function createStorage({ config, webUrl, token, fetchImpl = fetch, runImp
     throw new Error(`rclone exited ${result.code}`);
   }
   return {
-    async open(accessKeyId, request, body = null) {
+    async open(accessKeyId, request) {
       const c = await credentialsOf({ webUrl, token, fetchImpl }, accessKeyId);
       if (!c?.wrappedSecret || !verifySigV4(request, unwrap(config.privateKey, c.wrappedSecret), now())) return null;
-      if (body !== null && !payloadMatches(request.headers, body)) return null;
       return tenantEnv(config, c.tenant, { password: unwrap(config.privateKey, c.wrappedPassword), password2: unwrap(config.privateKey, c.wrappedPassword2) });
     },
     // Asked of the storage itself, not of rclone's per-key directory cache, so an object another key
