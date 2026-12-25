@@ -328,6 +328,8 @@ test('trash: DeleteObjects bodies are read and answered as S3 does', () => {
     assert.equal(payloadMatches({ 'x-amz-content-sha256': h }, Buffer.from(xml.replace('a&amp;b', 'other'))), false, 'a swapped body');
     assert.equal(payloadMatches({ 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' }, body), true);
     assert.equal(payloadMatches({}, body), false);
+    assert.equal(payloadMatches({}, body, true), true, 'a presigned URL without the header is unsigned-payload');
+    assert.equal(payloadMatches({ 'x-amz-content-sha256': '0'.repeat(64) }, body, true), false, 'but a hash it does sign must match');
   });
 });
 

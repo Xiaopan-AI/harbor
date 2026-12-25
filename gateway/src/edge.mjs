@@ -272,7 +272,7 @@ export function createEdge({ keys, activity, signedByHolder, storage, upstreamPo
         if (deleting && req.method === 'POST') {
           if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();
           const body = await readBody(req, MAX_DELETE_BODY).catch(() => null);
-          if (body && !payloadMatches(req.headers, body)) return sendError(req, res, refuse(400, 'XAmzContentSHA256Mismatch', 'The body does not match its signed hash.'));
+          if (body && !payloadMatches(req.headers, body, url.searchParams.has('X-Amz-Signature'))) return sendError(req, res, refuse(400, 'XAmzContentSHA256Mismatch', 'The body does not match its signed hash.'));
           const parsed = body && parseDeleteRequest(body.toString('utf8'));
           if (!parsed) return sendError(req, res, refuse(400, 'MalformedXML', 'The delete request could not be read.'));
           batch = { body, ...parsed };

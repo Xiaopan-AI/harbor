@@ -57,8 +57,9 @@ export const deleteResult = (keys, quiet) => '<?xml version="1.0" encoding="UTF-
   (quiet ? '' : keys.map((k) => `<Deleted><Key>${escapeXml(k)}</Key></Deleted>`).join('')) + '</DeleteResult>';
 
 /** Whether a body the edge reads itself is the one the signature covers. */
-export function payloadMatches(headers, body) {
-  const declared = headers['x-amz-content-sha256'];
+// presigned: a presigned URL without the header signs an unsigned payload, as verifySigV4 reads it.
+export function payloadMatches(headers, body, presigned = false) {
+  const declared = headers['x-amz-content-sha256'] ?? (presigned ? 'UNSIGNED-PAYLOAD' : undefined);
   if (declared === 'UNSIGNED-PAYLOAD') return true; // allowed by S3 over TLS
   return /^[0-9a-f]{64}$/.test(declared ?? '') && createHash('sha256').update(body).digest('hex') === declared;
 }
