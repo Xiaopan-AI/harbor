@@ -27,6 +27,7 @@ const keys = {
   HBRAAPPENDAAAAAAAAAA: key('u_aaaaaaaaaaaaaaaa', { access: 'append' }),
   HBRAREVOKEAAAAAAAAAA: key('u_aaaaaaaaaaaaaaaa'),
   HBRAREADAAAAAAAAAAAA: key('u_aaaaaaaaaaaaaaaa', { readOnly: true }), // first used after the trash test's changes: no cached listing
+  HBRATRASHAAAAAAAAAAA: key('u_aaaaaaaaaaaaaaaa'), // first used by the trash test, so it sees the bucket the dashboard just made
   HBRB1BBBBBBBBBBBBBBB: key('u_bbbbbbbbbbbbbbbb'),
 };
 const activity = [];
@@ -223,7 +224,7 @@ test('presigned URLs work for up to 7 days, and longer ones are refused (by rclo
 });
 
 test('a read-and-write key\'s deletes and overwrites go to the trash, which only the dashboard reaches', async () => {
-  const W = 'HBRA1AAAAAAAAAAAAAAA', R = 'HBRAREADAAAAAAAAAAAA';
+  const W = 'HBRATRASHAAAAAAAAAAA', R = 'HBRAREADAAAAAAAAAAAA';
   const trash = (path) => admin('/trash/list', { tenant: A, ...tenants[A], path });
   // Every trashed file of this test's bucket: "<path in bucket>" -> [deletion folder, size].
   async function trashed() {
