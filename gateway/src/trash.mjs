@@ -40,13 +40,15 @@ export function parseDeleteRequest(xml) {
   if (/<[!?]/.test(text)) return null; // a DOCTYPE, an entity, an unterminated comment: not an S3 client's request
   if (!/^\s*<Delete[\s>]/.test(text)) return null;
   const keys = [];
+  let conditional = false; // an object named with the ETag, time or size it must still have
   for (const [, object] of text.matchAll(/<Object>((?:(?!<\/?Object>)[\s\S])*)<\/Object>/g)) {
     const found = [...object.matchAll(/<Key>([^<]*)<\/Key>/g)];
     if (found.length !== 1) return null;
     keys.push(decode(found[0][1]));
+    conditional ||= /<(ETag|LastModifiedTime|Size)>/.test(object);
   }
   if (!keys.length || keys.length > 1000) return null;
-  return { keys, quiet: /<Quiet>\s*true\s*<\/Quiet>/i.test(text) };
+  return { keys, quiet: /<Quiet>\s*true\s*<\/Quiet>/i.test(text), conditional };
 }
 
 const escapeXml = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

@@ -8,6 +8,8 @@ import { deleteResult, parseDeleteRequest, payloadMatches } from './trash.mjs';
 
 const MAX_CONCURRENT_PER_KEY = 32;
 const COMPLETE_REPLAY_MS = 10 * 60_000;
+const CONDITIONS = ['if-match', 'if-none-match', 'if-modified-since', 'if-unmodified-since',
+  'x-amz-if-match-last-modified-time', 'x-amz-if-match-size']; // headers that make a delete conditional
 const MAX_DELETE_BODY = 1024 * 1024; // 1,000 keys of up to 1 KB each, as S3 allows
 
 // The key rclone will check, read the way it reads it: the Authorization header alone when there
@@ -279,6 +281,11 @@ export function createEdge({ keys, activity, signedByHolder, storage, upstreamPo
         if (names.some((n) => locked.has(n))) return sendError(req, res, refuse(503, 'SlowDown', 'Another request is writing this object. Retry shortly.'));
         for (const n of names) { locked.add(n); held.push(n); } // released when handle settles (safely)
         if (deleting) {
+          // shortcut: ETags here are known only to the key that uploaded the object, until a restart,
+          // so a condition cannot be checked faithfully; refused rather than ignored. Implement if a client needs it.
+          if (CONDITIONS.some((h) => req.headers[h] !== undefined) || batch?.conditional) {
+            return sendError(req, res, refuse(501, 'NotImplemented', 'Conditional deletes are not supported.'));
+          }
           // Answered here, not forwarded: rclone would try to remove what is no longer there, which
           // some backends report as an error. This key's listing may show the objects until its
           // directory cache expires (15 s), as other keys' listings already can.

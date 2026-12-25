@@ -307,7 +307,8 @@ test('trash: deletion folder names sort by time and parse back', () => {
 test('trash: DeleteObjects bodies are read and answered as S3 does', () => {
   const xml = '<?xml version="1.0"?><Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Quiet>true</Quiet>'
     + '<Object><Key>db/a&amp;b.sql</Key></Object><Object><Key>x&#47;y</Key><VersionId>v</VersionId></Object></Delete>';
-  assert.deepEqual(parseDeleteRequest(xml), { keys: ['db/a&b.sql', 'x/y'], quiet: true });
+  assert.deepEqual(parseDeleteRequest(xml), { keys: ['db/a&b.sql', 'x/y'], quiet: true, conditional: false });
+  assert.equal(parseDeleteRequest('<Delete><Object><Key>k</Key><ETag>"e"</ETag></Object></Delete>').conditional, true);
   assert.match(deleteResult(['a<b'], false), /<Deleted><Key>a&#60;b<\/Key><\/Deleted>/);
   assert.doesNotMatch(deleteResult(['a'], true), /<Deleted>/);
   assert.equal(parseDeleteRequest('<Delete></Delete>'), null);
@@ -434,6 +435,12 @@ test('edge: unsigned or failing storage operations are refused, and nothing is f
   const e = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage: fakeStorage({ signed: false }) });
   assert.match(await (await fetch(`${e.url}/b/k`, { method: 'DELETE', headers: e.auth })).text(), /SignatureDoesNotMatch/);
   e.close();
+  const cStorage = fakeStorage({ objects: ['b/k'] });
+  const c = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage: cStorage });
+  assert.equal((await fetch(`${c.url}/b/k`, { method: 'DELETE', headers: { ...c.auth, 'if-match': '"stale"' } })).status, 501, 'a conditional delete');
+  assert.equal((await fetch(`${c.url}/b?delete`, { method: 'POST', body: '<Delete><Object><Key>k</Key><ETag>"stale"</ETag></Object></Delete>', headers: c.auth })).status, 501);
+  assert.equal(cStorage.calls.some((x) => x[0] === 'toTrash'), false, 'nothing is moved');
+  c.close();
   const halfway = { ...fakeStorage(), async toTrash() { throw new Error('rclone exited 1 after moving some'); } };
   const h = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage: halfway });
   assert.equal((await fetch(`${h.url}/b?delete`, { method: 'POST', body: '<Delete><Object><Key>a</Key></Object><Object><Key>b</Key></Object></Delete>', headers: h.auth })).status, 503);
