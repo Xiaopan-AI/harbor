@@ -237,9 +237,10 @@ export function createEdge({ keys, activity, signedByHolder, storage, upstreamPo
         try { env = await storage.open(id, { method: req.method, rawUrl: req.url, headers: req.headers }, batch?.body ?? null); } catch (error) { return unavailable(error); }
         if (!env) return sendError(req, res, refuse(403, 'SignatureDoesNotMatch', 'The request signature does not match the access key.'));
         const objects = batch ? batch.keys : [where.key];
-        // These names reach rclone's command line, where a "." or ".." segment would name another place.
-        if (objects.some((k) => k.split('/').some((part) => part === '.' || part === '..' || part === ''))) {
-          return sendError(req, res, refuse(400, 'InvalidArgument', 'Object names with empty, "." or ".." path segments are not supported.'));
+        // These names reach rclone's command line and its newline-separated file list, where a "." or
+        // ".." segment would name another place and a line break would split one name in two.
+        if (objects.some((k) => /[\r\n]/.test(k) || k.split('/').some((part) => part === '.' || part === '..' || part === ''))) {
+          return sendError(req, res, refuse(400, 'InvalidArgument', 'Object names with line breaks, or with empty, "." or ".." path segments, are not supported.'));
         }
         const names = objects.map((k) => `${state.tenant}\n${where.bucket}/${k}`);
         if (names.some((n) => locked.has(n))) return sendError(req, res, refuse(503, 'SlowDown', 'Another request is writing this object. Retry shortly.'));

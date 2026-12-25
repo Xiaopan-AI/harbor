@@ -399,9 +399,13 @@ test('edge: unsigned or failing storage operations are refused, and nothing is f
   const f = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage: broken });
   assert.equal((await fetch(`${f.url}/b/k`, { method: 'PUT', body: 'x', headers: f.auth })).status, 503);
   assert.equal((await fetch(`${f.url}/b?delete`, { method: 'POST', body: 'not xml', headers: f.auth })).status, 400);
-  const g = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage: fakeStorage() });
+  const gStorage = fakeStorage();
+  const g = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage: gStorage });
   assert.equal((await fetch(`${g.url}/b?delete`, { method: 'POST', body: '<Delete><Object><Key>a/../../c</Key></Object></Delete>', headers: g.auth })).status, 400, 'a ".." segment');
   assert.equal((await fetch(`${g.url}/b?delete`, { method: 'POST', body: '<Delete><Object><Key>x//y</Key></Object></Delete>', headers: g.auth })).status, 400);
+  const split = await fetch(`${g.url}/b?delete`, { method: 'POST', body: '<Delete><Object><Key>a&#10;b</Key></Object><Object><Key>c</Key></Object></Delete>', headers: g.auth });
+  assert.equal(split.status, 400, 'a line break inside a key');
+  assert.equal(gStorage.calls.some((c) => c[0] === 'toTrash'), false, 'nothing is moved');
   g.close();
   assert.equal(hits, 0);
   f.close();
