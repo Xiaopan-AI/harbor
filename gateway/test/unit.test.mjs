@@ -446,8 +446,11 @@ test('edge: low disk refuses a PUT that would not fit, never the completion that
 });
 
 test('edge: parallel uploads cannot all pass the disk check while their keys are looked up', async () => {
-  // A slow key lookup: both uploads pass the first disk check before either is counted.
-  const slow = { ledger: createLedger(), get: async () => { await new Promise((r) => setTimeout(r, 50)); return active({ remainingBytes: 1e9 }); } };
+  // The key lookup waits until both uploads are inside it, so both pass the first disk check
+  // before either is counted. A fixed delay flaked on slow CI, when the second came in after the first ended.
+  let arrived = 0, bothIn;
+  const barrier = new Promise((r) => { bothIn = r; });
+  const slow = { ledger: createLedger(), get: async () => { if (++arrived === 2) bothIn(); await barrier; return active({ remainingBytes: 1e9 }); } };
   const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end()); }, active(),
     { keys: slow, minFreeBytes: 100, freeBytes: async () => 200 });
   const put = (n) => fetch(`${e.url}/b/k${n}`, { method: 'PUT', body: 'x'.repeat(80), headers: e.auth });
