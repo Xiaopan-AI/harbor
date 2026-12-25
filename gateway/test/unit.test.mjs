@@ -403,6 +403,11 @@ test('edge: unsigned or failing storage operations are refused, and nothing is f
   const e = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage: fakeStorage({ signed: false }) });
   assert.match(await (await fetch(`${e.url}/b/k`, { method: 'DELETE', headers: e.auth })).text(), /SignatureDoesNotMatch/);
   e.close();
+  const halfway = { ...fakeStorage(), async toTrash() { throw new Error('rclone exited 1 after moving some'); } };
+  const h = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage: halfway });
+  assert.equal((await fetch(`${h.url}/b?delete`, { method: 'POST', body: '<Delete><Object><Key>a</Key></Object><Object><Key>b</Key></Object></Delete>', headers: h.auth })).status, 503);
+  assert.deepEqual(h.marks.wrote, ['u_aaaaaaaaaaaaaaaa'], 'a failed batch move still marks usage');
+  h.close();
   const broken = { ...fakeStorage(), async open() { throw new Error('web down'); } };
   const f = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage: broken });
   assert.equal((await fetch(`${f.url}/b/k`, { method: 'PUT', body: 'x', headers: f.auth })).status, 503);

@@ -249,9 +249,9 @@ export function createEdge({ keys, activity, signedByHolder, storage, upstreamPo
           // Answered here, not forwarded: rclone would try to remove what is no longer there, which
           // some backends report as an error. This key's listing may show the objects until its
           // directory cache expires (15 s), as other keys' listings already can.
-          try { await storage.toTrash(env, where.bucket, objects); } catch (error) { return unavailable(error); }
+          // Marked for measuring even when the move fails: part of a batch may already be in the trash.
+          try { await storage.toTrash(env, where.bucket, objects); } catch (error) { return unavailable(error); } finally { activity.wrote(state.tenant); }
           activity.used(id);
-          activity.wrote(state.tenant);
           if (res.destroyed) return;
           if (!batch) { res.writeHead(204); return res.end(); }
           const xml = deleteResult(objects, batch.quiet);
@@ -263,8 +263,8 @@ export function createEdge({ keys, activity, signedByHolder, storage, upstreamPo
             if (access === 'append') return sendError(req, res, refuse(403, 'AccessDenied', 'This access key can add objects but not replace them. Upload under a new name.'));
             // shortcut: if the upload is then refused (quota re-checked below) or fails, the old version
             // stays in the trash, restorable, rather than in place; move it after the upload if this matters.
-            await storage.toTrash(env, where.bucket, [where.key]); // the version this upload replaces
-            activity.wrote(state.tenant); // the trash grew, whatever happens to the upload
+            // The trash may have grown, whatever happens to the move or the upload.
+            try { await storage.toTrash(env, where.bucket, [where.key]); } finally { activity.wrote(state.tenant); }
           }
         } catch (error) { return unavailable(error); }
       } finally {
