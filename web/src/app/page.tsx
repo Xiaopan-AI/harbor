@@ -27,6 +27,11 @@ const FAQ = [
   { q: 'What is harbr.one not for?', a: 'It is made for backups only: it does not host websites or public files. It keeps one copy and cannot lock backups against deletion, so keep a second copy of anything irreplaceable.' },
 ];
 
+// Directory listings that link back to us. Add one line per badge; height is unified in CSS.
+const BADGES = [
+  { href: 'https://another.directory/tools/harbr-one', src: 'https://another.directory/badges/listed-light.svg', alt: 'Listed on Another Directory', width: 214, height: 48 },
+];
+
 export default async function Landing({ searchParams }: { searchParams: Promise<{ ref?: string | string[] }> }) {
   if (await currentUser()) redirect('/dashboard');
   const waitlist = waitlistConfig() !== null;
@@ -73,6 +78,11 @@ secret     shown once, then gone`}</div>
             </dl>
             <p className="muted">Comparing options? See how harbr.one compares with <Link href="/resources">Amazon S3, Backblaze B2, Wasabi, Cloudflare R2 and others</Link>.</p>
           </div>
+        </section>
+        <section className="badges" aria-label="Listed on">
+          {BADGES.map((b) => (
+            <a key={b.href} href={b.href} title={b.alt}><img src={b.src} alt={b.alt} width={b.width} height={b.height} loading="lazy" /></a>
+          ))}
         </section>
       </main>
       <SiteFooter />
