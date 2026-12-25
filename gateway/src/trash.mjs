@@ -34,10 +34,19 @@ export function parseDeleteRequest(xml) {
     const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[e.toLowerCase()];
     return named ?? String.fromCodePoint(e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10));
   });
-  if (!/<Delete[\s>]/.test(xml)) return null;
-  const keys = [...xml.matchAll(/<Object>[\s\S]*?<Key>([\s\S]*?)<\/Key>[\s\S]*?<\/Object>/g)].map((m) => decode(m[1]));
+  // One pass, left to right, so neither can hide the other: comments go, CDATA becomes plain text.
+  const text = xml.replace(/^\uFEFF?\s*<\?xml[^?]*\?>/, '')
+    .replace(/<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>/g, (m, cdata) => (cdata === undefined ? '' : escapeXml(cdata)));
+  if (/<[!?]/.test(text)) return null; // a DOCTYPE, an entity, an unterminated comment: not an S3 client's request
+  if (!/^\s*<Delete[\s>]/.test(text)) return null;
+  const keys = [];
+  for (const [, object] of text.matchAll(/<Object>((?:(?!<\/?Object>)[\s\S])*)<\/Object>/g)) {
+    const found = [...object.matchAll(/<Key>([^<]*)<\/Key>/g)];
+    if (found.length !== 1) return null;
+    keys.push(decode(found[0][1]));
+  }
   if (!keys.length || keys.length > 1000) return null;
-  return { keys, quiet: /<Quiet>\s*true\s*<\/Quiet>/i.test(xml) };
+  return { keys, quiet: /<Quiet>\s*true\s*<\/Quiet>/i.test(text) };
 }
 
 const escapeXml = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

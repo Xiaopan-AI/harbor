@@ -310,6 +310,14 @@ test('trash: DeleteObjects bodies are read and answered as S3 does', () => {
   assert.match(deleteResult(['a<b'], false), /<Deleted><Key>a&#60;b<\/Key><\/Deleted>/);
   assert.doesNotMatch(deleteResult(['a'], true), /<Deleted>/);
   assert.equal(parseDeleteRequest('<Delete></Delete>'), null);
+  assert.deepEqual(parseDeleteRequest('<Delete><!-- <Object><Key>victim</Key></Object> --><Object><Key>requested</Key></Object></Delete>').keys, ['requested'], 'not what a comment holds');
+  assert.deepEqual(parseDeleteRequest('<Delete><Object><Key><![CDATA[a&amp;<b>]]></Key></Object></Delete>').keys, ['a&amp;<b>'], 'CDATA is text');
+  assert.deepEqual(parseDeleteRequest('<Delete><Object><Key>k</Key></Object><![CDATA[<Object><Key>victim</Key></Object>]]></Delete>').keys, ['k']);
+  assert.deepEqual(parseDeleteRequest('<?xml version="1.0" encoding="UTF-8"?>\n<Delete><Object><Key>k</Key></Object></Delete>').keys, ['k']);
+  assert.equal(parseDeleteRequest('<!DOCTYPE x [<!ENTITY e "victim">]><Delete><Object><Key>&e;</Key></Object></Delete>'), null);
+  assert.equal(parseDeleteRequest('<Delete><!-- <Object><Key>victim</Key></Object></Delete>'), null, 'an unterminated comment');
+  assert.equal(parseDeleteRequest('<Delete><Object><Key>a</Key><Key>b</Key></Object></Delete>'), null);
+  assert.equal(parseDeleteRequest('<Delete><Object><VersionId>v</VersionId></Object><Object><Key>b</Key></Object></Delete>'), null, 'an Object without a Key');
   assert.equal(parseDeleteRequest('<Other/>'), null);
   const body = Buffer.from(xml);
   const hash = (b) => import('node:crypto').then(({ createHash }) => createHash('sha256').update(b).digest('hex'));
