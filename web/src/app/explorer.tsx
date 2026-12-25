@@ -93,7 +93,7 @@ export function BucketRow({ bucket }: { bucket: BucketUsage }) {
                           )}
                         </th>
                         <td className="num">{formatBytes(e.size)}</td>
-                        <td className="num muted wide">{e.dir ? '' : utc(e.modified)}</td>
+                        <td className="num muted wide">{utc(e.modified)}</td>
                       </tr>
                     ))}
                   </tbody>

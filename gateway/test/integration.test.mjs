@@ -227,6 +227,10 @@ test('the dashboard explorer lists one folder at a time, inside the bucket only'
   assert.deepEqual(deep.body.entries.map((e) => e.name), ['a.sql']);
   assert.deepEqual((await admin('/buckets/list', { tenant: A, ...tenants[A], name: 'backups', path: 'db' })).body.entries.map(({ name, size }) => ({ name, size })),
     [{ name: '2026', size: 3 }, { name: 'b.sql', size: 1 }]);
+  // A folder is as recent as its newest file, however deep: db holds 2026/a.sql and the later b.sql.
+  const inDb = (await admin('/buckets/list', { tenant: A, ...tenants[A], name: 'backups', path: 'db' })).body.entries;
+  assert.equal(inDb[0].modified, deep.body.entries[0].modified);
+  assert.equal(top.body.entries[0].modified, [inDb[0], inDb[1]].sort((x, y) => Date.parse(y.modified) - Date.parse(x.modified))[0].modified);
   assert.deepEqual((await admin('/buckets/list', { tenant: A, ...tenants[A], name: 'backups', path: 'gone' })).body, { entries: [], total: 0 });
   for (const path of ['..', '../x', 'db/..', '/db', 'db/', 'db//2026', './db', 'a\nb']) {
     assert.equal((await admin('/buckets/list', { tenant: A, ...tenants[A], name: 'backups', path })).status, 400, path);
