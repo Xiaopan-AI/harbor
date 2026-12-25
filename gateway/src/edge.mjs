@@ -184,7 +184,7 @@ export function createEdge({ keys, activity, signedByHolder, storage, upstreamPo
     });
   }
 
-  async function handle(req, res) {
+  async function handle(req, res, held) {
     let url;
     try { url = new URL(req.url, 'http://edge.invalid'); } catch {
       return sendError(req, res, refuse(400, 'InvalidURI', 'The request target could not be parsed.'));
@@ -242,9 +242,7 @@ export function createEdge({ keys, activity, signedByHolder, storage, upstreamPo
         }
         const names = objects.map((k) => `${state.tenant}\n${where.bucket}/${k}`);
         if (names.some((n) => locked.has(n))) return sendError(req, res, refuse(503, 'SlowDown', 'Another request is writing this object. Retry shortly.'));
-        for (const n of names) locked.add(n);
-        const unlock = () => { for (const n of names) locked.delete(n); };
-        res.once('close', unlock); // held until the request has been answered
+        for (const n of names) { locked.add(n); held.push(n); } // released when handle settles (safely)
         if (deleting) {
           // Answered here, not forwarded: rclone would try to remove what is no longer there, which
           // some backends report as an error. This key's listing may show the objects until its
@@ -376,10 +374,15 @@ export function createEdge({ keys, activity, signedByHolder, storage, upstreamPo
   }
 
   // A handler failure must never become an unhandled rejection: that would stop the gateway.
-  const safely = (req, res) => handle(req, res).catch(() => {
-    if (!res.headersSent) sendError(req, res, refuse(500, 'InternalError', 'The request could not be processed.'));
-    else res.destroy();
-  });
+  // Object locks are released only when the handler has settled, which includes waiting for a
+  // multipart completion that keeps running after its client went away.
+  const safely = (req, res) => {
+    const held = [];
+    return handle(req, res, held).catch(() => {
+      if (!res.headersSent) sendError(req, res, refuse(500, 'InternalError', 'The request could not be processed.'));
+      else res.destroy();
+    }).finally(() => { for (const n of held) locked.delete(n); });
+  };
   const server = http.createServer(safely);
   server.on('checkContinue', safely); // decide before telling the client to send its body
   server.requestTimeout = 0;          // uploads and completes can legitimately take hours

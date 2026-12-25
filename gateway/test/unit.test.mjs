@@ -436,6 +436,29 @@ test('edge: one object is written by one request at a time, across keys; the loc
   e.close();
 });
 
+test('edge: a completion that outlives its client keeps the object locked until it finishes', async () => {
+  let finish;
+  const finished = new Promise((r) => { finish = r; });
+  const storage = fakeStorage();
+  const e = await edgeWith(async (req, res) => {
+    req.resume();
+    if (req.method === 'POST') { await finished; return res.end('<CompleteMultipartUploadResult/>'); }
+    req.on('end', () => res.end());
+  }, active({ remainingBytes: 1e6 }), { storage });
+  const aborted = new AbortController();
+  const completing = fetch(`${e.url}/b/k?uploadId=u1`, { method: 'POST', body: '<x/>', headers: e.auth, signal: aborted.signal }).catch(() => null);
+  while (!storage.calls.some((c) => c[0] === 'exists')) await tick();
+  await tick();
+  aborted.abort();
+  await completing;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await fetch(`${e.url}/b/k`, { method: 'PUT', body: 'y', headers: e.auth })).status, 503, 'still locked while the completion runs');
+  finish();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await fetch(`${e.url}/b/k`, { method: 'PUT', body: 'y', headers: e.auth })).status, 200);
+  e.close();
+});
+
 test('edge: storage operations count against the per-key concurrency limit', async () => {
   let release;
   const gate = new Promise((r) => { release = r; });
