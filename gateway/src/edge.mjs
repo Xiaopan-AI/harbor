@@ -45,53 +45,59 @@ export const bodyCap = (headers, length) => (headers['content-length'] === undef
 // A request that stores object data: a PUT of an object or part, or a multipart completion. Paths
 // are path-style (/bucket/key), so a PUT to /bucket alone creates a bucket. Query parameters other
 // than the part and upload ids, or a presigned signature, name a subresource (?tagging, ?acl…).
-export function storesObject(method, url) {
-  if (!/^\/[^/]+\/./.test(url.pathname)) return false;
-  const names = [...url.searchParams.keys()];
-  // x-id names the operation (AWS SDK v3 sends ?x-id=PutObject); rclone stores the object either way.
-  if (method === 'PUT') return names.every((n) => n === 'partNumber' || n === 'uploadId' || n === 'x-id' || n.startsWith('X-Amz-'));
-  return method === 'POST' && url.searchParams.has('uploadId');
+// rclone's S3 router (gofakes3 routing.go, pinned with rclone) picks the operation for a request to
+// an object from its query, in this order. objectRoute mirrors it, so the edge checks what rclone does.
+const ELSEWHERE = ['tagging', 'accelerate', 'acl', 'analytics', 'cors', 'encryption', 'intelligent-tiering', 'inventory',
+  'legal-hold', 'lifecycle', 'logging', 'metadataTable', 'metrics', 'notification', 'object-lock', 'ownershipControls', 'policy',
+  'policyStatus', 'publicAccessBlock', 'replication', 'requestPayment', 'restore', 'retention', 'select', 'torrent', 'website',
+  'attributes', 'location', 'delete']; // tagging, unsupported and misused sub-resources: handled or refused apart
+/**
+ * 'other' (a sub-resource, versioning or a version: no object data is written or deleted), 'upload'
+ * (a non-empty uploadId: a part, a completion or an abort), 'uploads' (starting a multipart upload)
+ * or 'object' (the object itself, whatever else the query holds); null for a bucket.
+ */
+export function objectRoute(url) {
+  if (!/^\/[^/]+\/./.test(url.pathname)) return null;
+  const q = url.searchParams;
+  if (ELSEWHERE.some((name) => q.has(name))) return 'other';
+  if (q.get('uploadId')) return 'upload'; // only with a value
+  if (q.has('uploads')) return 'uploads';
+  if (q.has('versioning') || q.has('versions') || !['', 'null', null].includes(q.get('versionId'))) return 'other';
+  return 'object';
 }
-
+/** Writes object data: a whole object or a part (PUT), or a multipart completion (POST). */
+export function storesObject(method, url) {
+  const route = objectRoute(url);
+  return method === 'PUT' ? route === 'object' || route === 'upload' : method === 'POST' && route === 'upload';
+}
 // Requests that would replace an existing object: a whole object PUT, and starting or completing a
 // multipart upload (parts only exist inside an upload). A read-and-add key is refused if the object
 // exists; a read-and-write key's completion or PUT first moves it to the trash.
 export function mayReplace(method, url) {
-  if (!/^\/[^/]+\/./.test(url.pathname)) return false;
-  if (method === 'PUT') return storesObject(method, url) && !url.searchParams.has('partNumber');
-  return method === 'POST' && (url.searchParams.has('uploads') || (url.searchParams.has('uploadId') && !url.searchParams.has('partNumber')));
+  const route = objectRoute(url);
+  return method === 'PUT' ? route === 'object' : method === 'POST' && (route === 'uploads' || route === 'upload');
 }
-
-// rclone's S3 router (gofakes3 routing.go, pinned with rclone) sends a request with any of these
-// to a handler of its own (or refuses it) before it would treat it as a plain object request.
-const ROUTED_ELSEWHERE = ['tagging', 'accelerate', 'acl', 'analytics', 'cors', 'encryption', 'intelligent-tiering', 'inventory',
-  'legal-hold', 'lifecycle', 'logging', 'metadataTable', 'metrics', 'notification', 'object-lock', 'ownershipControls', 'policy',
-  'policyStatus', 'publicAccessBlock', 'replication', 'requestPayment', 'restore', 'retention', 'select', 'torrent', 'website',
-  'attributes', 'location', 'uploads', 'versioning', 'versions'];
-const routedElsewhere = (url) => ROUTED_ELSEWHERE.some((q) => url.searchParams.has(q));
-// uploadId and versionId count there only with a value ('null' is no version).
-const aborts = (url) => !!url.searchParams.get('uploadId');
-const versioned = (url) => !['', 'null', null].includes(url.searchParams.get('versionId'));
 /** A DELETE that rclone would answer by deleting the object's data. */
-export const deletesObject = (method, url) => method === 'DELETE' && /^\/[^/]+\/./.test(url.pathname)
-  && !routedElsewhere(url) && !url.searchParams.has('delete') && !aborts(url) && !versioned(url);
+export const deletesObject = (method, url) => method === 'DELETE' && objectRoute(url) === 'object';
 /** A DELETE that only aborts a multipart upload, which removes nothing stored. */
-export const abortsUpload = (method, url) => method === 'DELETE' && !routedElsewhere(url) && !url.searchParams.has('delete') && aborts(url);
+export const abortsUpload = (method, url) => method === 'DELETE' && objectRoute(url) === 'upload';
 // What a read-and-write key's soft delete answers itself: deleting an object, and batch delete
 // (POST ?delete on a bucket). Anything else is left to rclone, which deletes no data for it; a bucket
 // is deleted only when empty.
 export const softDeletes = (method, url) => deletesObject(method, url)
-  || (method === 'POST' && url.searchParams.has('delete') && /^\/[^/]+\/?$/.test(url.pathname) && !routedElsewhere(url));
+  || (method === 'POST' && url.searchParams.has('delete') && /^\/[^/]+\/?$/.test(url.pathname)
+    && !ELSEWHERE.some((name) => name !== 'delete' && url.searchParams.has(name)));
 
 /**
  * Whether rclone reads the same path the edge checked. Its S3 router decodes the raw path and strips
  * leading slashes; the edge's URL also resolves "." and ".." and keeps "%2F" encoded. Any spelling on
- * which the two differ (such as "/%2F.trash" or "//.trash") is refused rather than interpreted.
+ * which the two differ (such as "/%2F.trash", "/b%2Fk" or "//.trash") is refused rather than interpreted.
  */
 export function samePath(raw, url) {
   try {
     const upstream = `/${decodeURIComponent(raw.split('?')[0]).replace(/^\/+/, '')}`;
-    return upstream === decodeURIComponent(url.pathname) && !raw.startsWith('//');
+    // An encoded slash splits there, but not in the edge's path: never a bucket/object boundary here.
+    return upstream === decodeURIComponent(url.pathname) && !raw.startsWith('//') && !/%2f/i.test(raw.split('?')[0]);
   } catch { return false; }
 }
 

@@ -90,7 +90,7 @@ test('edge decisions', () => {
   assert.equal(code(request('POST', '/b/k?uploads'), ID, append), null);
   assert.equal(code(request('DELETE', '/b/k?uploadId=u'), ID, append), null);
   for (const r of [request('DELETE', '/b/k'), request('DELETE', '/b'), request('POST', '/b?delete'),
-    request('DELETE', '/b/k?uploadId='), request('DELETE', '/b/k?uploadId=u&versioning')]) assert.equal(code(r, ID, append), 'AccessDenied', r.url.href);
+    request('DELETE', '/b/k?uploadId='), request('DELETE', '/b/k?uploadId=u&tagging')]) assert.equal(code(r, ID, append), 'AccessDenied', r.url.href);
   assert.equal(code(request('PUT', '/b/k'), ID, active({ access: 'read' })), 'AccessDenied');
   assert.equal(code(request('DELETE', '/b/k'), ID, active({ access: 'write' })), null);
   // over quota or suspended: no new data, but reads and deletes still work
@@ -350,8 +350,8 @@ test('edge: the trash is neither listed nor reachable over S3', async () => {
 
 test('samePath: only spellings rclone reads the same way pass', () => {
   const ok = (raw) => samePath(raw, new URL(raw, 'http://edge.invalid'));
-  for (const raw of ['/', '/b', '/b/k', '/b/a%20b.sql?x-id=PutObject', '/b/a%2Fb', '/b/k%C3%A9']) assert.equal(ok(raw), true, raw);
-  for (const raw of ['/%2f.trash', '/%2F.trash/x', '//.trash', '/b/x/../y', '/b/./k', '/b/%2e%2e/k', '/b/%E0%A4%A']) assert.equal(ok(raw), false, raw);
+  for (const raw of ['/', '/b', '/b/k', '/b/a%20b.sql?x-id=PutObject', '/b/k%C3%A9', '/b/k?prefix=a%2Fb']) assert.equal(ok(raw), true, raw);
+  for (const raw of ['/%2f.trash', '/%2F.trash/x', '//.trash', '/b/x/../y', '/b/./k', '/b/%2e%2e/k', '/b/%E0%A4%A', '/backups%2Ffile', '/b/a%2fb']) assert.equal(ok(raw), false, raw);
 });
 
 test('edge: alternate spellings of the trash are refused before rclone', async () => {
@@ -479,6 +479,14 @@ test('edge: an append-only key cannot replace an object', async () => {
   assert.equal(denied.status, 403);
   assert.match(await denied.text(), /not replace/);
   assert.equal((await fetch(`${e.url}/b/k?uploads`, { method: 'POST', headers: e.auth })).status, 403, 'nor by starting a multipart upload');
+  for (const q of ['partNumber=1', 'foo=1']) {
+    assert.equal((await fetch(`${e.url}/b/k?${q}`, { method: 'PUT', body: 'x', headers: e.auth })).status, 403, `nor with ?${q}, which rclone stores as the object`);
+  }
+  const encoded = await new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: e.port, method: 'PUT', path: '/b%2Fk', headers: { ...e.auth, 'content-length': 1 } }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject); req.end('x');
+  });
+  assert.equal(encoded, 400, 'nor through an encoded bucket separator');
   assert.equal((await fetch(`${e.url}/b/fresh`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
   assert.equal(storage.calls.filter((c) => c[0] === 'toTrash').length, 0);
   assert.equal(hits, 1);
@@ -556,7 +564,13 @@ test('storesObject: only object and part uploads, and multipart completions', ()
   assert.equal(storesObject('PUT', u('/b/k?partNumber=1&uploadId=u')), true);
   assert.equal(storesObject('PUT', u('/b/k?X-Amz-Signature=s')), true);
   assert.equal(storesObject('PUT', u('/b/k?x-id=PutObject')), true, 'what AWS SDK v3 sends');
-  assert.equal(mayReplace('PUT', u('/b/k?x-id=PutObject')), true);
+  for (const q of ['x-id=PutObject', 'partNumber=1', 'foo=1', 'uploadId=', 'uploadId=&partNumber=1']) {
+    assert.equal(mayReplace('PUT', u(`/b/k?${q}`)), true, `rclone stores a whole object for ?${q}`);
+  }
+  assert.equal(mayReplace('PUT', u('/b/k?partNumber=1&uploadId=u')), false, 'a part');
+  assert.equal(mayReplace('PUT', u('/b/k?tagging')), false, 'tags only');
+  assert.equal(mayReplace('POST', u('/b/k?uploadId=u&partNumber=1')), true, 'rclone completes it');
+  assert.equal(mayReplace('POST', u('/b/k?uploads')), true);
   assert.equal(storesObject('POST', u('/b/k?uploadId=u')), true);
   assert.equal(storesObject('PUT', u('/b')), false, 'creating a bucket');
   assert.equal(storesObject('PUT', u('/b/')), false);
