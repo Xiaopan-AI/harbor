@@ -188,7 +188,8 @@ export function createSignatureCheck({ webUrl, token, privateKey, gapMs = 10_000
 // with a HEAD signed by the same key. The request's own signature is checked first, so a copied
 // access key ID alone cannot make the gateway look secrets up and query the storage provider.
 // Returns 'unsigned', 'exists' or 'absent'; throws when it cannot tell.
-// shortcut: two uploads of the same new name at the same moment can both pass; serialise per object if that matters.
+// rclone answers from this key's directory cache, so an object another key wrote in the last 15 s (--dir-cache-time) can look absent.
+// shortcut: that window, and two uploads of one new name at the same moment, can each let one replace through; serialise per object if that matters.
 export function createObjectProbe({ webUrl, token, privateKey, upstreamPort, fetchImpl = fetch, now = Date.now }) {
   return async (accessKeyId, request) => {
     const secret = await secretOf({ webUrl, token, privateKey, fetchImpl }, accessKeyId);

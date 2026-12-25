@@ -103,6 +103,7 @@ function sendError(req, res, { status, code, message }) {
 // probeObject(accessKeyId, request): 'exists', 'absent' or 'unsigned', for append-only keys (keys.mjs).
 export function createEdge({ keys, activity, signedByHolder, probeObject, upstreamPort, tempDir, minFreeBytes = 0, freeBytes }) {
   const inFlight = new Map();  // access key id -> open requests
+  const probing = new Map();   // access key id -> object checks running, counted against the same limit
   const reserved = new Map();  // tenant -> bytes of uploads in progress
   let inFlightBytes = 0; // declared size of uploads still arriving, across tenants
   const completes = new Map(); // upload -> promise of the first CompleteMultipartUpload result
@@ -169,10 +170,15 @@ export function createEdge({ keys, activity, signedByHolder, probeObject, upstre
     // An append-only key may not replace an object. Asked only of requests that would otherwise pass.
     if (state && accessOf(state) === 'append' && mayReplace(req.method, url) && !decide({ method: req.method, headers: req.headers, url }, id, state)
       && !(req.method === 'POST' && completes.has(`${state.tenant}\n${url.pathname}\n${url.searchParams.get('uploadId')}`))) { // a retried completion replays its answer
+      if ((inFlight.get(id) ?? 0) + (probing.get(id) ?? 0) >= MAX_CONCURRENT_PER_KEY) return sendError(req, res, refuse(503, 'SlowDown', 'Too many concurrent requests for this access key.'));
+      probing.set(id, (probing.get(id) ?? 0) + 1);
       let found;
       try { found = await probeObject(id, { method: req.method, rawUrl: req.url, headers: req.headers }); } catch (error) {
         console.error(`object check failed: ${error.message}`);
         return sendError(req, res, refuse(503, 'ServiceUnavailable', 'Harbor cannot check this upload right now. Retry shortly.'));
+      } finally {
+        probing.set(id, probing.get(id) - 1);
+        if (!probing.get(id)) probing.delete(id);
       }
       if (found === 'unsigned') return sendError(req, res, refuse(403, 'SignatureDoesNotMatch', 'The request signature does not match the access key.'));
       if (found === 'exists') return sendError(req, res, refuse(403, 'AccessDenied', 'This access key can add objects but not replace them. Upload under a new name.'));

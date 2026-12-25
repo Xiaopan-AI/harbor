@@ -336,6 +336,22 @@ test('edge: an append-only key cannot replace an object, and a failed check refu
   e.close();
 });
 
+test('edge: object checks count against the per-key concurrency limit', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let probes = 0;
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end()); }, active({ access: 'append', remainingBytes: 1e9 }),
+    { probeObject: async () => { probes++; await gate; return 'absent'; } });
+  const put = (i) => fetch(`${e.url}/b/k${i}`, { method: 'PUT', body: 'x', headers: e.auth });
+  const first = Array.from({ length: 32 }, (_, i) => put(i));
+  while (probes < 32) await tick();
+  assert.equal((await put(99)).status, 503, 'the 33rd concurrent check is refused');
+  assert.equal(probes, 32);
+  release();
+  assert.deepEqual((await Promise.all(first)).map((r) => r.status), Array(32).fill(200));
+  e.close();
+});
+
 test('storesObject: only object and part uploads, and multipart completions', () => {
   const u = (path) => new URL(`http://x${path}`);
   assert.equal(storesObject('PUT', u('/b/k')), true);

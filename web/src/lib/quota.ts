@@ -10,7 +10,10 @@ export const quotaBytes = (blocks: number) => (blocks > 0 ? blocks * BLOCK_BYTES
 export const KEY_ACCESS = { append: 'Read and add', read: 'Read only', write: 'Full access' } as const;
 export type KeyAccess = keyof typeof KEY_ACCESS;
 
-export type KeyRow = { access: KeyAccess; expiresAt: Date | null; revokedAt: Date | null };
+/** read_only wins: a web app from before `access` (mid rollover) creates read-only keys with access left at its default. */
+export const keyAccess = (key: { access: KeyAccess; readOnly: boolean }): KeyAccess => (key.readOnly ? 'read' : key.access);
+
+export type KeyRow = { access: KeyAccess; readOnly: boolean; expiresAt: Date | null; revokedAt: Date | null };
 export type OwnerRow = { tenant: string | null; blocks: number; usedBytes: number };
 export type KeyState = { status: 'active' | 'revoked' | 'expired' | 'suspended'; access: KeyAccess; readOnly: boolean; tenant: string | null; writable: boolean; remainingBytes: number };
 
@@ -21,7 +24,8 @@ export function keyState(key: KeyRow, owner: OwnerRow, now = new Date()): KeySta
   else if (key.expiresAt && key.expiresAt <= now) status = 'expired';
   else if (!owner.tenant) status = 'suspended';
   // readOnly is for gateways from before `access`.
-  return { status, access: key.access, readOnly: key.access === 'read', tenant: owner.tenant, remainingBytes, writable: remainingBytes > 0 };
+  const access = keyAccess(key);
+  return { status, access, readOnly: access === 'read', tenant: owner.tenant, remainingBytes, writable: remainingBytes > 0 };
 }
 
 /** A date as YYYY-MM-DD (UTC), or `empty` when there is none. */

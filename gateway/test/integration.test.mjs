@@ -161,17 +161,20 @@ test('a read-only key can read but not write or delete', async () => {
 });
 
 test('an append-only key adds new objects but cannot replace or delete them', async () => {
+  // Its own bucket, removed at the end, so the usage and explorer tests below see only theirs.
   const A1 = 'HBRAAPPENDAAAAAAAAAA';
-  assert.equal((await s3call(A1, 'PUT', '/backups/append-1.sql', 'first')).status, 200);
-  assert.equal((await s3call(A1, 'GET', '/backups/append-1.sql')).text, 'first');
-  const again = await s3call(A1, 'PUT', '/backups/append-1.sql', 'overwritten');
+  assert.equal((await admin('/buckets/create', { tenant: A, ...tenants[A], name: 'append-test' })).status, 200);
+  assert.equal((await s3call(A1, 'PUT', '/append-test/one.sql', 'first')).status, 200);
+  assert.equal((await s3call(A1, 'GET', '/append-test/one.sql')).text, 'first');
+  const again = await s3call(A1, 'PUT', '/append-test/one.sql', 'overwritten');
   assert.equal(again.status, 403);
   assert.match(again.text, /not replace/);
   assert.equal((await s3call(A1, 'PUT', '/backups/dump.sql', 'x')).status, 403, 'an object another key wrote');
-  assert.equal((await s3call(A1, 'POST', '/backups/append-1.sql', '', { uploads: '' })).status, 403, 'nor through a multipart upload');
-  assert.equal((await s3call(A1, 'DELETE', '/backups/append-1.sql')).status, 403);
-  assert.equal((await s3call(A1, 'GET', '/backups/append-1.sql')).text, 'first');
-  assert.equal((await s3call('HBRA1AAAAAAAAAAAAAAA', 'DELETE', '/backups/append-1.sql')).status, 204, 'a full-access key still can');
+  assert.equal((await s3call(A1, 'POST', '/append-test/one.sql', '', { uploads: '' })).status, 403, 'nor through a multipart upload');
+  assert.equal((await s3call(A1, 'DELETE', '/append-test/one.sql')).status, 403);
+  assert.equal((await s3call(A1, 'DELETE', '/append-test')).status, 403);
+  assert.equal((await s3call(A1, 'GET', '/append-test/one.sql')).text, 'first');
+  assert.equal((await admin('/buckets/delete', { tenant: A, ...tenants[A], name: 'append-test' })).status, 200);
 });
 
 test('revocation applies immediately after the web app invalidates the key', async () => {

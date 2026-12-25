@@ -3,7 +3,7 @@ import { and, desc, eq, isNull } from 'drizzle-orm';
 import { revokeKey } from '../../actions';
 import { KeyCreator } from '../../forms';
 import { db, schema } from '@/db';
-import { day, KEY_ACCESS } from '@/lib/quota';
+import { day, KEY_ACCESS, keyAccess } from '@/lib/quota';
 import { requireTenant } from '@/lib/session';
 
 export const metadata: Metadata = { title: 'Access keys' };
@@ -28,7 +28,7 @@ export default async function Keys() {
                 <tr key={k.id}>
                   <th scope="row" style={{ fontWeight: 500 }}>{k.label}</th>
                   <td className="mono" style={{ fontSize: 14 }}>{k.id}</td>
-                  <td><span className={k.access === 'write' ? 'pill' : 'pill plain'}>{KEY_ACCESS[k.access]}</span></td>
+                  <td><span className={keyAccess(k) === 'write' ? 'pill' : 'pill plain'}>{KEY_ACCESS[keyAccess(k)]}</span></td>
                   <td className="muted">{day(k.lastUsedAt)}</td>
                   <td className="muted">{k.expiresAt && k.expiresAt <= new Date() ? 'Expired' : day(k.expiresAt, 'Never')}</td>
                   <td className="num"><form action={revokeKey}><input type="hidden" name="id" value={k.id} /><button className="linkish" type="submit">Revoke</button></form></td>
