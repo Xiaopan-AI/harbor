@@ -21,8 +21,8 @@ export function AppLink({ href, ...rest }: Omit<React.ComponentProps<typeof Link
   return withoutAnalytics(path) || withoutAnalytics(href) ? <a href={href} {...rest} /> : <Link href={href} {...rest} />;
 }
 
-/** Google Tag Manager, when GTM_ID is set, on every page but those above. */
-export function Analytics({ id }: { id?: string }) {
+/** Google Tag Manager, when GTM_ID is set and the visitor is signed out (see the root layout), on every page but those above. */
+export function Analytics({ id, nonce }: { id?: string; nonce?: string }) {
   const path = usePathname();
   const excluded = withoutAnalytics(path);
   // Redirects to /dashboard (a signed-in visit to / or /invite, a redeemed invite) arrive client-side,
@@ -31,10 +31,10 @@ export function Analytics({ id }: { id?: string }) {
   if (!id || excluded) return null;
   return (
     <>
-      <Script id="gtm-init" strategy="afterInteractive">
+      <Script id="gtm-init" strategy="afterInteractive" nonce={nonce}>
         {"window.dataLayer = window.dataLayer || []; dataLayer.push({ 'gtm.start': Date.now(), event: 'gtm.js' });"}
       </Script>
-      <Script id="gtm" strategy="afterInteractive" src={`https://www.googletagmanager.com/gtm.js?id=${id}`} />
+      <Script id="gtm" strategy="afterInteractive" nonce={nonce} src={`https://www.googletagmanager.com/gtm.js?id=${id}`} />
     </>
   );
 }

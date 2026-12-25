@@ -26,7 +26,8 @@ This repository is the whole service: run it yourself, or use the hosted version
 
 - **Works with what you already use.** Coolify, Dokploy, Cloudron, Dokku, TrueNAS, Synology Hyper Backup, UpdraftPlus, restic and other S3 clients.
 - **Encrypted at rest.** File contents and names are encrypted with keys unique to each account before they reach the storage provider.
-- **A key per server.** Create as many access keys as you need, make them read-only or expiring, and revoke them instantly. Secrets are shown once.
+- **A key per server.** Create as many access keys as you need, make them expiring, and revoke them instantly. Secrets are shown once, and you get an email whenever a key is created.
+- **Backups a broken-into server cannot wipe.** Keys are *read and add* by default: they upload new files but can never delete or replace one. Make a *full access* key only for an app that must delete old backups itself, or a *read only* one for restores.
 - **No surprise bills.** When an account's space is full, uploads are refused; reading and deleting keep working. No per-request or download fees on the hosted service.
 - **Private by default.** No public buckets. Share a single file with a signed link that expires within 7 days.
 - **Self-hostable.** Two Docker images and Postgres. MIT licensed.
@@ -59,6 +60,7 @@ aws --endpoint-url https://s3.harbr.one s3 cp dump.sql.gz s3://my-backups/postgr
 harbr.one covers the part of S3 that backups need: buckets, upload, download, list, delete, multipart uploads and signed links. It does not offer versioning, Object Lock, lifecycle rules, bucket policies, ACLs or public buckets.
 
 - **Encryption is at rest, not end-to-end.** S3 clients send plaintext over TLS and S3 signing means the server holds each secret, so whoever runs the gateway could read data passing through. For backups only you can read, encrypt before uploading (restic, Kopia, `age`, or your app's own option).
+- **Pruning old backups needs a full-access key.** A *read and add* key (the default) is refused when it deletes or overwrites, so a backup app that removes old backups on a schedule needs *full access*, or delete old backups by hand from a full-access key now and then.
 - **Every key reaches every bucket in its account.** Give each server its own key, so one can be revoked without touching the others. Projects that must not see each other belong in separate accounts.
 - **Server-side copies are refused** (`aws s3 cp/mv` between two harbr.one paths). Upload the file again instead. Browser form uploads are refused too, and uploads must declare their size, which every common client does.
 - **ETags** are returned only to the key that uploaded an object, until the gateway restarts.
@@ -79,7 +81,7 @@ S3 client ─► s3.harbr.one ─► gateway: edge proxy ─► rclone serve s3 
 | Part | What it does |
 | --- | --- |
 | [`web/`](web/) | Next.js dashboard, landing and comparison pages, billing, and an internal API: accounts, invites, keys, buckets, usage. S3 secrets and per-account encryption passwords are stored only wrapped (RSA-OAEP) to the gateway's public key, so a copy of the database reveals none of them. |
-| [`gateway/`](gateway/) | One container with rclone and a small Node process. A deny-only edge proxy enforces revocation, read-only keys, quotas, size limits and link expiry; rclone verifies every signature it serves (the edge checks one itself only before reporting a refused upload as "storage full"); an auth proxy unwraps a key and points rclone at that account's encrypted folder. |
+| [`gateway/`](gateway/) | One container with rclone and a small Node process. A deny-only edge proxy enforces revocation, read-only and append-only keys, quotas, size limits and link expiry; rclone verifies every signature it serves (the edge checks one itself only before reporting a refused upload as "storage full"); an auth proxy unwraps a key and points rclone at that account's encrypted folder. |
 | Postgres | Users, invites, keys, usage, subscriptions and an audit log. |
 
 Each account lives in a random folder (`u_…`) under one root folder in the storage account, and bucket and object names inside it are encrypted. The code and environment variables still use the project's working name, Harbor (`HARBOR_*`).

@@ -49,23 +49,40 @@ export function verifySigV4({ method, rawUrl, headers }, secret, now = Date.now(
   if (Number.isNaN(time) || p.amzDate.slice(0, 8) !== day) return false;
   if (p.expires === null ? Math.abs(now - time) > MAX_SKEW_MS : !(p.expires > 0) || now > time + p.expires * 1000 || time - now > MAX_SKEW_MS) return false;
 
-  const names = p.signedHeaders.split(';');
-  if (!names.includes('host')) return false;
+  const expected = signature({ method, url, headers, signedHeaders: p.signedHeaders, payloadHash: p.payloadHash, query: p.query, amzDate: p.amzDate, day, region, service }, secret);
+  if (!expected) return false;
+  const given = Buffer.from(p.signature);
+  return expected.length === given.length && timingSafeEqual(Buffer.from(expected), given);
+}
+
+// The hex signature of a request, or null when a signed header is missing.
+function signature({ method, url, headers, signedHeaders, payloadHash, query, amzDate, day, region, service }, secret) {
+  const names = signedHeaders.split(';');
+  if (!names.includes('host')) return null;
   const lines = [];
   for (const name of names) {
     const value = headers[name];
-    if (value === undefined) return false;
+    if (value === undefined) return null;
     lines.push(`${name}:${(Array.isArray(value) ? value.join(',') : String(value)).trim().replace(/\s+/g, ' ')}\n`);
   }
-  const query = p.query.map(([k, v]) => [encode(k), encode(v)])
+  const canonicalQuery = query.map(([k, v]) => [encode(k), encode(v)])
     .sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : x > y ? 1 : 0))
     .map(([k, v]) => `${k}=${v}`).join('&');
-  const canonical = [method, canonicalPath(url.pathname), query, lines.join(''), p.signedHeaders, p.payloadHash].join('\n');
+  const canonical = [method, canonicalPath(url.pathname), canonicalQuery, lines.join(''), signedHeaders, payloadHash].join('\n');
   const scope = `${day}/${region}/${service}/aws4_request`;
-  const toSign = ['AWS4-HMAC-SHA256', p.amzDate, scope, sha256(canonical)].join('\n');
+  const toSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256(canonical)].join('\n');
   let key = `AWS4${secret}`;
   for (const part of [day, region, service, 'aws4_request']) key = hmac(key, part);
-  const expected = Buffer.from(hmac(key, toSign).toString('hex'));
-  const given = Buffer.from(p.signature);
-  return expected.length === given.length && timingSafeEqual(expected, given);
+  return hmac(key, toSign).toString('hex');
+}
+
+/** Headers that sign a body-less request (a HEAD, say) to `target` (an absolute URL) with this key. */
+export function signedHeaders(method, target, accessKeyId, secret, now = Date.now()) {
+  const url = new URL(target);
+  const amzDate = new Date(now).toISOString().replace(/[-:]|\.\d{3}/g, '');
+  const day = amzDate.slice(0, 8), region = 'us-east-1', service = 's3', payloadHash = sha256('');
+  const headers = { host: url.host, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amzDate };
+  const names = 'host;x-amz-content-sha256;x-amz-date';
+  const sig = signature({ method, url, headers, signedHeaders: names, payloadHash, query: [...url.searchParams], amzDate, day, region, service }, secret);
+  return { ...headers, authorization: `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${day}/${region}/${service}/aws4_request, SignedHeaders=${names}, Signature=${sig}` };
 }

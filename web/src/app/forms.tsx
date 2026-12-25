@@ -118,12 +118,17 @@ export function KeyCreator({ activeIds }: { activeIds: string[] }) {
           <input id="key-label" name="label" type="text" placeholder="my-server" maxLength={60} required />
         </label>
         <label htmlFor="key-access">Access
-          <select id="key-access" name="access" defaultValue="write"><option value="write">Read and write</option><option value="read">Read only</option></select>
+          <select id="key-access" name="access" defaultValue="append" aria-describedby="key-access-help">
+            <option value="append">Read and add</option><option value="read">Read only</option><option value="write">Full access (can delete)</option>
+          </select>
         </label>
         <label htmlFor="key-expires">Expires
           <select id="key-expires" name="expires" defaultValue="0"><option value="0">Never</option><option value="30">In 30 days</option><option value="90">In 90 days</option><option value="365">In 1 year</option></select>
         </label>
         <button className="btn primary" type="submit" disabled={pending}>Create key</button>
+        <p id="key-access-help" className="small muted" style={{ flex: '1 1 100%', margin: 0 }}>
+          <strong>Read and add</strong> uploads new files but never deletes or replaces one, so a server that gets broken into cannot wipe its own backups. Choose <strong>Full access</strong> only for an app that must delete old backups itself.
+        </p>
         {state.error && <p className="error" role="alert" style={{ flex: '1 1 100%' }}>{state.error}</p>}
       </form>
     </div>

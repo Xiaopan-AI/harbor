@@ -3,6 +3,7 @@
 import http from 'node:http';
 import { statfs } from 'node:fs/promises';
 import { ACCESS_KEY_ID } from './crypto.mjs';
+import { accessOf } from './keys.mjs';
 
 const MAX_CONCURRENT_PER_KEY = 32;
 const COMPLETE_REPLAY_MS = 10 * 60_000;
@@ -47,12 +48,24 @@ export function storesObject(method, url) {
   return method === 'POST' && url.searchParams.has('uploadId');
 }
 
+// Requests that would replace an existing object, so an append-only key must check first: a whole
+// object PUT, and starting or completing a multipart upload (parts only exist inside an upload).
+export function mayReplace(method, url) {
+  if (!/^\/[^/]+\/./.test(url.pathname)) return false;
+  if (method === 'PUT') return storesObject(method, url) && !url.searchParams.has('partNumber');
+  return method === 'POST' && (url.searchParams.has('uploads') || (url.searchParams.has('uploadId') && !url.searchParams.has('partNumber')));
+}
+
 // pendingBytes: uploads in progress plus uploads finished since the last usage measurement.
 export function decide({ method, headers, url }, id, state, pendingBytes = 0) {
   if (!id) return refuse(403, 'AccessDenied', 'Requests must be signed with a Harbor access key.');
   if (!state || state.status !== 'active') return refuse(403, 'InvalidAccessKeyId', 'The access key does not exist or has been revoked.');
   const write = ['PUT', 'POST', 'DELETE', 'PATCH'].includes(method);
-  if (write && state.readOnly) return refuse(403, 'AccessDenied', 'This access key is read only.');
+  const access = accessOf(state);
+  if (write && access === 'read') return refuse(403, 'AccessDenied', 'This access key is read only.');
+  // Append-only: aborting an unfinished multipart upload is fine, it removes nothing stored.
+  const deletes = method === 'DELETE' ? !url.searchParams.has('uploadId') : method === 'POST' && url.searchParams.has('delete');
+  if (deletes && access === 'append') return refuse(403, 'AccessDenied', 'This access key can add objects but not delete them.');
   // The only POSTs let through are starting or completing a multipart upload and batch delete.
   // Anything else (a browser form upload to the bucket) would store data that is not counted.
   if (method === 'POST' && !['uploads', 'uploadId', 'delete'].some((name) => url.searchParams.has(name))) {
@@ -87,7 +100,8 @@ function sendError(req, res, { status, code, message }) {
 
 // signedByHolder(accessKeyId, request): whether a request the edge refuses itself was really signed
 // with that key; without it no refusal is reported as "full".
-export function createEdge({ keys, activity, signedByHolder, upstreamPort, tempDir, minFreeBytes = 0, freeBytes }) {
+// probeObject(accessKeyId, request): 'exists', 'absent' or 'unsigned', for append-only keys (keys.mjs).
+export function createEdge({ keys, activity, signedByHolder, probeObject, upstreamPort, tempDir, minFreeBytes = 0, freeBytes }) {
   const inFlight = new Map();  // access key id -> open requests
   const reserved = new Map();  // tenant -> bytes of uploads in progress
   let inFlightBytes = 0; // declared size of uploads still arriving, across tenants
@@ -148,6 +162,21 @@ export function createEdge({ keys, activity, signedByHolder, upstreamPort, tempD
     const id = accessKeyId(req.headers, url);
     let state = null;
     if (id) {
+      try { state = await keys.get(id); } catch {
+        return sendError(req, res, refuse(503, 'ServiceUnavailable', 'Harbor cannot check access keys right now. Retry shortly.'));
+      }
+    }
+    // An append-only key may not replace an object. Asked only of requests that would otherwise pass.
+    if (state && accessOf(state) === 'append' && mayReplace(req.method, url) && !decide({ method: req.method, headers: req.headers, url }, id, state)
+      && !(req.method === 'POST' && completes.has(`${state.tenant}\n${url.pathname}\n${url.searchParams.get('uploadId')}`))) { // a retried completion replays its answer
+      let found;
+      try { found = await probeObject(id, { method: req.method, rawUrl: req.url, headers: req.headers }); } catch (error) {
+        console.error(`object check failed: ${error.message}`);
+        return sendError(req, res, refuse(503, 'ServiceUnavailable', 'Harbor cannot check this upload right now. Retry shortly.'));
+      }
+      if (found === 'unsigned') return sendError(req, res, refuse(403, 'SignatureDoesNotMatch', 'The request signature does not match the access key.'));
+      if (found === 'exists') return sendError(req, res, refuse(403, 'AccessDenied', 'This access key can add objects but not replace them. Upload under a new name.'));
+      // Read the state again: nothing may await between reading it and reserving quota below.
       try { state = await keys.get(id); } catch {
         return sendError(req, res, refuse(503, 'ServiceUnavailable', 'Harbor cannot check access keys right now. Retry shortly.'));
       }

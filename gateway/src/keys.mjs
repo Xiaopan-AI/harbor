@@ -2,9 +2,12 @@
 // (revocation, quota change) through the admin listener so they apply at once.
 import { randomUUID } from 'node:crypto';
 import { unwrap } from './crypto.mjs';
-import { verifySigV4 } from './sigv4.mjs';
+import { signedHeaders, verifySigV4 } from './sigv4.mjs';
 
-const PUBLIC_FIELDS = ['status', 'readOnly', 'tenant', 'writable', 'remainingBytes'];
+const PUBLIC_FIELDS = ['status', 'access', 'readOnly', 'tenant', 'writable', 'remainingBytes'];
+
+/** read, append (add objects, never replace or delete them) or write. Web apps from before `access` send only readOnly. */
+export const accessOf = (state) => state.access ?? (state.readOnly ? 'read' : 'write');
 
 // Bytes a tenant has uploaded that the web app's stored usage does not include yet.
 //  - total/acked are cumulative: a measurement acknowledges "everything charged up to this
@@ -159,6 +162,16 @@ export function createActivity({ webUrl, token, intervalMs = 30_000, fetchImpl =
 // is reported for an email: the edge reads only the access key ID, and anyone can copy that. The
 // secret is fetched for each check and not kept. At most one check per key every `gapMs`, so
 // forged refusals cannot make the gateway look secrets up without end; a real client retries.
+// A key's secret, fetched for one check and not kept. null: no such key.
+async function secretOf({ webUrl, token, privateKey, fetchImpl }, accessKeyId) {
+  const response = await fetchImpl(`${webUrl}/api/internal/keys/${accessKeyId}`,
+    { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+  if (response.status === 404) return null;
+  if (response.status !== 200) throw new Error(`key lookup failed (${response.status})`);
+  const { wrappedSecret } = await response.json();
+  return wrappedSecret ? unwrap(privateKey, wrappedSecret) : null;
+}
+
 export function createSignatureCheck({ webUrl, token, privateKey, gapMs = 10_000, fetchImpl = fetch, now = Date.now }) {
   const last = new Map(); // access key id -> when it was last checked
   return async (accessKeyId, request) => {
@@ -166,10 +179,24 @@ export function createSignatureCheck({ webUrl, token, privateKey, gapMs = 10_000
     for (const [id, at] of last) if (t - at >= gapMs) last.delete(id);
     if (last.has(accessKeyId)) return false;
     last.set(accessKeyId, t);
-    const response = await fetchImpl(`${webUrl}/api/internal/keys/${accessKeyId}`,
-      { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
-    if (response.status !== 200) return false;
-    const { wrappedSecret } = await response.json();
-    return !!wrappedSecret && verifySigV4(request, unwrap(privateKey, wrappedSecret), now());
+    const secret = await secretOf({ webUrl, token, privateKey, fetchImpl }, accessKeyId).catch(() => null);
+    return !!secret && verifySigV4(request, secret, now());
+  };
+}
+
+// For append-only keys: whether the object a request would write already exists, asked of rclone
+// with a HEAD signed by the same key. The request's own signature is checked first, so a copied
+// access key ID alone cannot make the gateway look secrets up and query the storage provider.
+// Returns 'unsigned', 'exists' or 'absent'; throws when it cannot tell.
+// shortcut: two uploads of the same new name at the same moment can both pass; serialise per object if that matters.
+export function createObjectProbe({ webUrl, token, privateKey, upstreamPort, fetchImpl = fetch, now = Date.now }) {
+  return async (accessKeyId, request) => {
+    const secret = await secretOf({ webUrl, token, privateKey, fetchImpl }, accessKeyId);
+    if (!secret || !verifySigV4(request, secret, now())) return 'unsigned';
+    const target = `http://127.0.0.1:${upstreamPort}${new URL(request.rawUrl, 'http://x').pathname}`;
+    const response = await fetchImpl(target, { method: 'HEAD', headers: signedHeaders('HEAD', target, accessKeyId, secret, now()), signal: AbortSignal.timeout(30_000) });
+    if (response.status === 200) return 'exists';
+    if (response.status === 404) return 'absent';
+    throw new Error(`object check answered ${response.status}`);
   };
 }

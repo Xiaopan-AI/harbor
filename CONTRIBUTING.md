@@ -47,7 +47,7 @@ Each page under `/resources` is a file in `web/src/content/resources/` that expo
 
 ## Pages without analytics
 
-The Overview page shows customers' file and folder names (its bucket explorer), the access keys page shows secrets and the admin panel moves money, so Google Tag Manager never runs there (`NO_ANALYTICS` in `web/src/app/analytics.tsx`). Such pages are entered and left with full page loads, so they never share a browser page with a running Tag Manager: use `AppLink` (from `web/src/app/analytics.tsx`) instead of `<Link>` for links to them and for any link that can appear on them, such as the navigation. `web/test/analytics.test.ts` checks this.
+The Overview page shows customers' file and folder names (its bucket explorer), the access keys page shows secrets and the admin panel moves money, so Google Tag Manager never runs there (`NO_ANALYTICS` in `web/src/app/analytics.tsx`); it also never runs for a signed-in visitor (`web/src/app/layout.tsx`), and `web/src/proxy.ts` sets a nonce-based content security policy on every page. Load any new script with `next/script` and the layout's nonce. Such pages are entered and left with full page loads, so they never share a browser page with a running Tag Manager: use `AppLink` (from `web/src/app/analytics.tsx`) instead of `<Link>` for links to them and for any link that can appear on them, such as the navigation. `web/test/analytics.test.ts` checks this.
 
 ## Before opening a pull request
 

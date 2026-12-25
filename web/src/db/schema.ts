@@ -97,6 +97,9 @@ export const accessKeys = pgTable('access_keys', {
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   label: text('label').notNull(),
   wrappedSecret: text('wrapped_secret').notNull(),
+  // read, append (add objects, never replace or delete them) or write. See KEY_ACCESS.
+  access: text('access').$type<'read' | 'append' | 'write'>().notNull().default('append'),
+  // shortcut: kept, written as access = 'read', only so a web app from before `access` reads keys right during a rolling update; drop in the next release.
   readOnly: boolean('read_only').notNull().default(false),
   expiresAt: at('expires_at'),
   lastUsedAt: at('last_used_at'),

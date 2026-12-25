@@ -184,7 +184,7 @@ Report each line as pass or fail, with the output for any failure.
 7. Within 10 minutes the Storage page shows about 101 MB used and 2 objects in `staging-test`.
 8. In pCloud, `harbr-test/u_…/` contains only unreadable (encrypted) folder and file names.
 9. Upload a file larger than the remaining allowance: refused with `QuotaExceeded`.
-10. Create a read-only key: `aws s3 ls` works, `aws s3 cp` to the bucket is refused.
+10. Create a read-only key: `aws s3 ls` works, `aws s3 cp` to the bucket is refused. Create a *read and add* key: `aws s3 cp` of a new file works, copying it again to the same name and `aws s3 rm` are refused.
 11. Revoke a key: its next request is refused with `InvalidAccessKeyId`.
 12. Redeploy the gateway while idle, then download `big.bin` again and compare: identical.
 13. Run one real database backup and one restore from Coolify (and from Dokploy if available) using the staging endpoint. This is the open compatibility question: the gateway returns an empty `ETag` for objects it did not upload since its last restart.

@@ -6,9 +6,13 @@ export const MAX_KEYS_PER_USER = 100;
 /** The first block replaces the trial allowance; each further block adds another 250 GB. */
 export const quotaBytes = (blocks: number) => (blocks > 0 ? blocks * BLOCK_BYTES : FREE_BYTES);
 
-export type KeyRow = { readOnly: boolean; expiresAt: Date | null; revokedAt: Date | null };
+/** What a key may do. append: read and add objects, but never replace or delete them. */
+export const KEY_ACCESS = { append: 'Read and add', read: 'Read only', write: 'Full access' } as const;
+export type KeyAccess = keyof typeof KEY_ACCESS;
+
+export type KeyRow = { access: KeyAccess; expiresAt: Date | null; revokedAt: Date | null };
 export type OwnerRow = { tenant: string | null; blocks: number; usedBytes: number };
-export type KeyState = { status: 'active' | 'revoked' | 'expired' | 'suspended'; readOnly: boolean; tenant: string | null; writable: boolean; remainingBytes: number };
+export type KeyState = { status: 'active' | 'revoked' | 'expired' | 'suspended'; access: KeyAccess; readOnly: boolean; tenant: string | null; writable: boolean; remainingBytes: number };
 
 export function keyState(key: KeyRow, owner: OwnerRow, now = new Date()): KeyState {
   const remainingBytes = Math.max(0, quotaBytes(owner.blocks) - owner.usedBytes);
@@ -16,7 +20,8 @@ export function keyState(key: KeyRow, owner: OwnerRow, now = new Date()): KeySta
   if (key.revokedAt) status = 'revoked';
   else if (key.expiresAt && key.expiresAt <= now) status = 'expired';
   else if (!owner.tenant) status = 'suspended';
-  return { status, readOnly: key.readOnly, tenant: owner.tenant, remainingBytes, writable: remainingBytes > 0 };
+  // readOnly is for gateways from before `access`.
+  return { status, access: key.access, readOnly: key.access === 'read', tenant: owner.tenant, remainingBytes, writable: remainingBytes > 0 };
 }
 
 /** A date as YYYY-MM-DD (UTC), or `empty` when there is none. */

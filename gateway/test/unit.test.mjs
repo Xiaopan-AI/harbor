@@ -8,9 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigError, loadConfig } from '../src/config.mjs';
 import { tokenEquals, unwrap, wrap } from '../src/crypto.mjs';
-import { accessKeyId, bodyCap, createEdge, decide, declaredLength, storesObject } from '../src/edge.mjs';
-import { createActivity, createKeyCache, createLedger, createSignatureCheck } from '../src/keys.mjs';
-import { verifySigV4 } from '../src/sigv4.mjs';
+import { accessKeyId, bodyCap, createEdge, decide, declaredLength, mayReplace, storesObject } from '../src/edge.mjs';
+import { accessOf, createActivity, createKeyCache, createLedger, createObjectProbe, createSignatureCheck } from '../src/keys.mjs';
+import { signedHeaders, verifySigV4 } from '../src/sigv4.mjs';
 import { setImmediate as tick } from 'node:timers/promises';
 import { rcloneEnv, serveArgs } from '../src/rclone.mjs';
 
@@ -82,6 +82,15 @@ test('edge decisions', () => {
   // read-only key
   assert.equal(code(request('GET', '/b/k'), ID, active({ readOnly: true })), null);
   for (const m of ['PUT', 'POST', 'DELETE']) assert.equal(code(request(m, '/b/k'), ID, active({ readOnly: true })), 'AccessDenied');
+  // append-only key: reads and new objects, never deletes; aborting an unfinished upload is fine
+  const append = active({ access: 'append' });
+  assert.equal(code(request('GET', '/b/k'), ID, append), null);
+  assert.equal(code(request('PUT', '/b/k', { 'content-length': '10' }), ID, append), null);
+  assert.equal(code(request('POST', '/b/k?uploads'), ID, append), null);
+  assert.equal(code(request('DELETE', '/b/k?uploadId=u'), ID, append), null);
+  for (const r of [request('DELETE', '/b/k'), request('DELETE', '/b'), request('POST', '/b?delete')]) assert.equal(code(r, ID, append), 'AccessDenied');
+  assert.equal(code(request('PUT', '/b/k'), ID, active({ access: 'read' })), 'AccessDenied');
+  assert.equal(code(request('DELETE', '/b/k'), ID, active({ access: 'write' })), null);
   // over quota or suspended: no new data, but reads and deletes still work
   const full = active({ writable: false });
   assert.equal(code(request('PUT', '/b/k'), ID, full), 'QuotaExceeded');
@@ -265,6 +274,65 @@ test('edge: a multipart completion that fails inside a 200 is not an upload that
   const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end('<Error><Code>InvalidPart</Code></Error>')); });
   assert.equal((await fetch(`${e.url}/b/big?uploadId=u9`, { method: 'POST', body: '<x/>', headers: e.auth })).status, 200);
   assert.deepEqual(e.marks.stored, []);
+  e.close();
+});
+
+test('accessOf: web apps that send only readOnly keep their old meaning', () => {
+  assert.equal(accessOf({ readOnly: true }), 'read');
+  assert.equal(accessOf({ readOnly: false }), 'write');
+  assert.equal(accessOf({ access: 'append', readOnly: false }), 'append');
+});
+
+test('mayReplace: whole-object writes and multipart start and completion, not parts or buckets', () => {
+  const u = (path) => new URL(`http://x${path}`);
+  assert.equal(mayReplace('PUT', u('/b/k')), true);
+  assert.equal(mayReplace('POST', u('/b/k?uploads')), true);
+  assert.equal(mayReplace('POST', u('/b/k?uploadId=u')), true);
+  assert.equal(mayReplace('PUT', u('/b/k?partNumber=1&uploadId=u')), false);
+  assert.equal(mayReplace('PUT', u('/b')), false);
+  assert.equal(mayReplace('GET', u('/b/k')), false);
+});
+
+test('signedHeaders: what it signs verifies', () => {
+  const now = Date.UTC(2026, 11, 25, 12);
+  const headers = signedHeaders('HEAD', 'http://127.0.0.1:8081/b/a%20file.txt', 'HBRAAAAAAAAAAAAAAAAA', 'secret', now);
+  assert.equal(verifySigV4({ method: 'HEAD', rawUrl: '/b/a%20file.txt', headers }, 'secret', now), true);
+  assert.equal(verifySigV4({ method: 'HEAD', rawUrl: '/b/a%20file.txt', headers }, 'other', now), false);
+});
+
+test('object probe: checks the request\'s signature, then asks rclone with a signed HEAD', async () => {
+  const now = Date.UTC(2026, 11, 25, 12);
+  const client = { method: 'PUT', rawUrl: '/b/k', headers: signedHeaders('PUT', 'http://s3.example/b/k', ID, 'secret', now) };
+  const calls = [];
+  const probe = (head) => createObjectProbe({ webUrl: 'http://web', token: 't', privateKey, upstreamPort: 8081, now: () => now,
+    fetchImpl: async (url, init) => { calls.push({ url, init }); return url.startsWith('http://web')
+      ? { status: 200, json: async () => ({ wrappedSecret: wrap(publicKey, 'secret') }) } : { status: head }; } });
+  assert.equal(await probe(200)(ID, client), 'exists');
+  assert.equal(calls[1].url, 'http://127.0.0.1:8081/b/k');
+  assert.equal(verifySigV4({ method: 'HEAD', rawUrl: '/b/k', headers: calls[1].init.headers }, 'secret', now), true);
+  assert.equal(await probe(404)(ID, client), 'absent');
+  await assert.rejects(probe(403)(ID, client));
+  calls.length = 0;
+  assert.equal(await probe(200)(ID, { ...client, headers: { ...client.headers, authorization: client.headers.authorization.replace(/.$/, '0') } }), 'unsigned');
+  assert.equal(calls.length, 1, 'an unsigned request never reaches rclone');
+});
+
+test('edge: an append-only key cannot replace an object, and a failed check refuses', async () => {
+  let hits = 0, probes = 0, found = 'exists';
+  const e = await edgeWith((req, res) => { hits++; req.resume(); req.on('end', () => res.end()); }, active({ access: 'append' }),
+    { probeObject: async () => { probes++; if (found === 'error') throw new Error('down'); return found; } });
+  const put = () => fetch(`${e.url}/b/k`, { method: 'PUT', body: 'x', headers: e.auth });
+  assert.equal((await put()).status, 403);
+  found = 'unsigned';
+  assert.match(await (await put()).text(), /SignatureDoesNotMatch/);
+  found = 'error';
+  assert.equal((await put()).status, 503);
+  assert.equal(hits, 0);
+  found = 'absent';
+  assert.equal((await put()).status, 200);
+  assert.equal((await fetch(`${e.url}/b/k?partNumber=1&uploadId=u`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
+  assert.equal(probes, 4, 'parts are not checked');
+  assert.equal(hits, 2);
   e.close();
 });
 
