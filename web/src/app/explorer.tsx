@@ -62,7 +62,7 @@ export function BucketRow({ bucket, trash = false }: { bucket: BucketUsage; tras
   const label = (name: string, depth: number) => (trash && depth === 0 ? deletedAt(name) : name);
   const close = () => { latest.current++; setPath(null); setListing(null); setBusy(null); };
   const opened = path !== null || busy !== null;
-  const crumbs = [bucket.name, ...(path ?? []).map((p, i) => label(p, i))];
+  const crumbs = [bucket.name, ...(path ?? [])]; // raw folder names; shown through label()
   const entries = listing && 'entries' in listing ? listing.entries : null;
   const shown = entries && (all ? entries : entries.slice(0, SHOWN));
   const summary = (() => {
@@ -89,12 +89,12 @@ export function BucketRow({ bucket, trash = false }: { bucket: BucketUsage; tras
           <td colSpan={4}>
             <div className="row between" style={{ gap: '0 16px', minHeight: 48 }}>
               <nav aria-label={`Folder path in ${bucket.name}`} className="crumbs mono">
-                {crumbs.map((label, i) => i < crumbs.length - 1 ? (
+                {crumbs.map((name, i) => { const shown = i ? label(name, i - 1) : name; return i < crumbs.length - 1 ? (
                   <span key={i} className="row" style={{ gap: 8 }}>
-                    <button type="button" className="explore" onClick={() => open(crumbs.slice(1, i + 1), label)}>{label}</button>
+                    <button type="button" className="explore" onClick={() => open(crumbs.slice(1, i + 1), shown)}>{shown}</button>
                     <span aria-hidden="true" className="muted">/</span>
                   </span>
-                ) : <span key={i} ref={here} tabIndex={-1} aria-current="location" style={{ fontWeight: 500 }}>{label}</span>)}
+                ) : <span key={i} ref={here} tabIndex={-1} aria-current="location" style={{ fontWeight: 500 }}>{shown}</span>; })}
               </nav>
               <span role="status" className="small muted">{busy ? `Opening ${busy}…` : summary}</span>
             </div>
