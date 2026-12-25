@@ -262,6 +262,7 @@ export function createEdge({ keys, activity, signedByHolder, storage, upstreamPo
             // shortcut: if the upload is then refused (quota re-checked below) or fails, the old version
             // stays in the trash, restorable, rather than in place; move it after the upload if this matters.
             await storage.toTrash(env, where.bucket, [where.key]); // the version this upload replaces
+            activity.wrote(state.tenant); // the trash grew, whatever happens to the upload
           }
         } catch (error) { return unavailable(error); }
       } finally {

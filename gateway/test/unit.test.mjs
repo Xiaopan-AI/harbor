@@ -383,6 +383,7 @@ test('edge: an upload over an object trashes the old version first; a new name i
   assert.equal((await fetch(`${e.url}/b/old`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
   assert.equal((await fetch(`${e.url}/b/new`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
   assert.deepEqual(storage.calls.filter((c) => c[0] === 'toTrash'), [['toTrash', 'b', ['old']]]);
+  assert.ok(e.marks.wrote.length >= 1, 'the trash move alone marks usage for measuring');
   assert.equal((await fetch(`${e.url}/b/p?partNumber=1&uploadId=u`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
   assert.equal(storage.calls.filter((c) => c[0] === 'exists').length, 2, 'parts are not checked');
   assert.deepEqual(order, ['upstream /b/old', 'upstream /b/new', 'upstream /b/p?partNumber=1&uploadId=u']);
@@ -404,6 +405,14 @@ test('edge: unsigned or failing storage operations are refused, and nothing is f
   g.close();
   assert.equal(hits, 0);
   f.close();
+});
+
+test('edge: an overwrite refused after its old version was trashed still marks usage', async () => {
+  const storage = fakeStorage({ objects: ['b/old'] });
+  const e = await edgeWith((req, res) => { req.resume(); res.writeHead(500); res.end(); }, active({ remainingBytes: 1e6 }), { storage });
+  assert.equal((await fetch(`${e.url}/b/old`, { method: 'PUT', body: 'x', headers: e.auth })).status, 500);
+  assert.deepEqual(e.marks.wrote, ['u_aaaaaaaaaaaaaaaa']);
+  e.close();
 });
 
 test('edge: an append-only key cannot replace an object', async () => {
