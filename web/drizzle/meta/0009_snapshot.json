@@ -1,5 +1,5 @@
 {
-  "id": "116ff001-5884-4870-a710-ff021b60c15f",
+  "id": "2948acaf-6e1e-49a1-915b-611e68a5a011",
   "prevId": "493deae3-c122-4f37-8429-2a3bdbd98507",
   "version": "7",
   "dialect": "postgresql",
@@ -37,7 +37,7 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'append'"
+          "default": "'write'"
         },
         "read_only": {
           "name": "read_only",
@@ -598,6 +598,19 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'[]'::jsonb"
+        },
+        "trash_bytes": {
+          "name": "trash_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "trash_oldest_at": {
+          "name": "trash_oldest_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         },
         "usage_measured_at": {
           "name": "usage_measured_at",

@@ -7,7 +7,7 @@ export const MAX_KEYS_PER_USER = 100;
 export const quotaBytes = (blocks: number) => (blocks > 0 ? blocks * BLOCK_BYTES : FREE_BYTES);
 
 /** What a key may do. append: read and add objects, but never replace or delete them. */
-export const KEY_ACCESS = { append: 'Read and add', read: 'Read only', write: 'Full access' } as const;
+export const KEY_ACCESS = { write: 'Read and write', append: 'Read and add', read: 'Read only' } as const;
 export type KeyAccess = keyof typeof KEY_ACCESS;
 
 /** read_only wins: a web app from before `access` (mid rollover) creates read-only keys with access left at its default. */

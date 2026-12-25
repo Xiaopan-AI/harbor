@@ -1,6 +1,6 @@
 'use client';
 import { useActionState, useEffect, useRef, useState } from 'react';
-import { createBucketAction, createKey, deleteBucketAction, joinWaitlistAction, redeemInvite, setUsageWarning, type FormState, type WaitlistState } from './actions';
+import { createBucketAction, createKey, deleteBucketAction, deleteForeverAction, joinWaitlistAction, redeemInvite, setUsageWarning, type FormState, type WaitlistState } from './actions';
 import { WARN_PERCENTS } from '@/lib/storage-emails';
 import { editInviteCode } from '@/lib/invite-code';
 import { showNewKey } from '@/lib/new-key';
@@ -118,8 +118,8 @@ export function KeyCreator({ activeIds }: { activeIds: string[] }) {
           <input id="key-label" name="label" type="text" placeholder="my-server" maxLength={60} required />
         </label>
         <label htmlFor="key-access">Access
-          <select id="key-access" name="access" defaultValue="append" aria-describedby="key-access-help">
-            <option value="append">Read and add</option><option value="read">Read only</option><option value="write">Full access (can delete)</option>
+          <select id="key-access" name="access" defaultValue="write" aria-describedby="key-access-help">
+            <option value="write">Read and write</option><option value="append">Read and add</option><option value="read">Read only</option>
           </select>
         </label>
         <label htmlFor="key-expires">Expires
@@ -127,7 +127,7 @@ export function KeyCreator({ activeIds }: { activeIds: string[] }) {
         </label>
         <button className="btn primary" type="submit" disabled={pending}>Create key</button>
         <p id="key-access-help" className="small muted" style={{ flex: '1 1 100%', margin: 0 }}>
-          <strong>Read and add</strong> uploads new files but never deletes or replaces one, so a server that gets broken into cannot wipe its own backups. Choose <strong>Full access</strong> only for an app that must delete old backups itself.
+          With <strong>Read and write</strong>, files the app deletes or uploads over go to your trash for 30 days, where only you can restore them or delete them for good. <strong>Read and add</strong> uploads new files but never deletes or replaces one: choose it for an app that never removes old backups itself.
         </p>
         {state.error && <p className="error" role="alert" style={{ flex: '1 1 100%' }}>{state.error}</p>}
       </form>
@@ -170,6 +170,35 @@ export function DeleteBucket({ name }: { name: string }) {
             <button type="submit" className="btn dark" disabled={pending}>{pending ? 'Deleting…' : 'Delete bucket'}</button>
           </div>
         </form>
+      </dialog>
+    </>
+  );
+}
+
+/** Dashboard: empties the trash for good, after a confirmation. */
+export function EmptyTrash() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [error, setError] = useState<string | undefined>();
+  const [pending, setPending] = useState(false);
+  const empty = async () => {
+    setPending(true);
+    const result = await deleteForeverAction(null, true).catch(() => ({ error: 'The trash could not be emptied. Try again in a minute.' }));
+    setPending(false); setError(result.error);
+    if (!result.error) dialog.current?.close();
+  };
+  return (
+    <>
+      <button type="button" className="linkish" onClick={() => dialog.current?.showModal()}>Empty</button>
+      <dialog ref={dialog} aria-labelledby="empty-trash">
+        <div className="stack">
+          <h2 id="empty-trash">Empty the trash?</h2>
+          <p>Everything in the trash is deleted permanently. This cannot be undone.</p>
+          {error && <p className="error" role="alert">{error}</p>}
+          <div className="row" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="btn" onClick={() => dialog.current?.close()}>Cancel</button>
+            <button type="button" className="btn dark" disabled={pending} onClick={empty}>{pending ? 'Emptying…' : 'Empty trash'}</button>
+          </div>
+        </div>
       </dialog>
     </>
   );

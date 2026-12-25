@@ -7,7 +7,7 @@ import { and, count, eq, isNull } from 'drizzle-orm';
 import { signIn, signOut } from '@logto/next/server-actions';
 import { z } from 'zod';
 import { db, schema } from '@/db';
-import { createBucket, deleteBucket, invalidate, listFolder, refreshUsage, type FolderEntry } from '@/lib/gateway';
+import { createBucket, deleteBucket, deleteFromTrash, invalidate, listFolder, listTrash, refreshUsage, restoreFromTrash, type FolderEntry } from '@/lib/gateway';
 import { isBucketName, newAccessKeyId, newCryptPassword, newSecretAccessKey, newTenantId } from '@/lib/ids';
 import { audit } from '@/lib/internal';
 import { normalizeInviteCode } from '@/lib/invite-code';
@@ -49,7 +49,7 @@ export async function redeemInvite(_: FormState, form: FormData): Promise<FormSt
 
 const NewKey = z.object({
   label: z.string().trim().min(1, 'Give the key a label.').max(60),
-  access: z.enum(['append', 'read', 'write']),
+  access: z.enum(['write', 'append', 'read']),
   expiresInDays: z.union([z.literal(0), z.literal(30), z.literal(90), z.literal(365)]),
 });
 
@@ -121,6 +121,41 @@ export async function listFolderAction(bucket: string, path: string): Promise<Fo
   try {
     return await listFolder(user, bucket, path);
   } catch { return { error: 'This folder could not be opened. Try again in a minute.' }; }
+}
+
+/** The dashboard's trash: one folder of it ('' for its deletions). */
+export async function listTrashAction(path: string): Promise<FolderListing> {
+  const user = await requireTenant();
+  try {
+    return await listTrash(user, path);
+  } catch { return { error: 'The trash could not be opened. Try again in a minute.' }; }
+}
+
+export type TrashResult = { error?: string; left?: number };
+
+/** Moves a trashed file or folder back where it was deleted from. The gateway checks the path. */
+export async function restoreAction(path: string, dir: boolean): Promise<TrashResult> {
+  const user = await requireTenant();
+  let left: number;
+  try {
+    ({ left } = await restoreFromTrash(user, path, dir));
+  } catch { return { error: 'This could not be restored. Try again in a minute.' }; }
+  await refreshUsage(user).catch((error) => console.error(error)); // the scheduler retries a failed measurement
+  await audit(user.id, 'trash.restore', { path, dir, left });
+  revalidatePath('/dashboard');
+  return { left };
+}
+
+/** Deletes a trashed file or folder for good; no path empties the trash. Only the dashboard can. */
+export async function deleteForeverAction(path: string | null, dir: boolean): Promise<TrashResult> {
+  const user = await requireTenant();
+  try {
+    await deleteFromTrash(user, path, dir);
+  } catch { return { error: 'This could not be deleted. Try again in a minute.' }; }
+  await refreshUsage(user).catch((error) => console.error(error));
+  await audit(user.id, path ? 'trash.delete' : 'trash.empty', path ? { path, dir } : {});
+  revalidatePath('/dashboard');
+  return {};
 }
 
 export type WaitlistState = { error?: string; email?: string; joined?: WaitlistSignup };

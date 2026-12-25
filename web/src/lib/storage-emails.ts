@@ -71,7 +71,7 @@ export const EMAIL_KINDS = {
   key_created: {
     name: 'Access key created',
     when: 'Someone signed in to the account creates an access key. Sent for every new key, so one made without the owner knowing is noticed.',
-    placeholders: { key_label: 'The key’s label', key_id: 'The access key ID', access: 'What it may do, e.g. Read and add', created: 'Date and time it was created, in UTC' },
+    placeholders: { key_label: 'The key’s label', key_id: 'The access key ID', access: 'What it may do, e.g. Read and write', created: 'Date and time it was created, in UTC' },
     defaults: {
       subject: 'A new harbr.one access key was created: "{key_label}"',
       heading: 'A new access key was created',
@@ -205,6 +205,6 @@ export const SAMPLE_FACTS: Record<EmailKind, EmailFacts> = {
   usage_warning: { kind: 'usage_warning', usedBytes: 412e9, quota: 500e9, threshold: 80 },
   storage_full: { kind: 'storage_full', usedBytes: 498.6e9, quota: 500e9 },
   key_expiry: { kind: 'key_expiry', label: 'my-server', id: 'HBRK7Q2M4XWZ8D3NPLA', expiresAt: new Date('2026-12-25T14:00:00Z') },
-  key_created: { kind: 'key_created', label: 'my-server', id: 'HBRK7Q2M4XWZ8D3NPLA', access: 'append', createdAt: new Date('2026-12-25T14:00:00Z') },
+  key_created: { kind: 'key_created', label: 'my-server', id: 'HBRK7Q2M4XWZ8D3NPLA', access: 'write', createdAt: new Date('2026-12-25T14:00:00Z') },
   invite: { kind: 'invite', code: 'K7QM-4XWZ-8D3P' },
 };

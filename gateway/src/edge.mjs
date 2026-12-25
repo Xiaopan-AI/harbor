@@ -4,9 +4,11 @@ import http from 'node:http';
 import { statfs } from 'node:fs/promises';
 import { ACCESS_KEY_ID } from './crypto.mjs';
 import { accessOf } from './keys.mjs';
+import { deleteResult, parseDeleteRequest } from './trash.mjs';
 
 const MAX_CONCURRENT_PER_KEY = 32;
 const COMPLETE_REPLAY_MS = 10 * 60_000;
+const MAX_DELETE_BODY = 1024 * 1024; // 1,000 keys of up to 1 KB each, as S3 allows
 
 // The key rclone will check, read the way it reads it: the Authorization header alone when there
 // is one, with its spaces removed; the presigned query only when there is none. Reading it any
@@ -48,18 +50,42 @@ export function storesObject(method, url) {
   return method === 'POST' && url.searchParams.has('uploadId');
 }
 
-// Requests that would replace an existing object, so an append-only key must check first: a whole
-// object PUT, and starting or completing a multipart upload (parts only exist inside an upload).
+// Requests that would replace an existing object: a whole object PUT, and starting or completing a
+// multipart upload (parts only exist inside an upload). A read-and-add key is refused if the object
+// exists; a read-and-write key's completion or PUT first moves it to the trash.
 export function mayReplace(method, url) {
   if (!/^\/[^/]+\/./.test(url.pathname)) return false;
   if (method === 'PUT') return storesObject(method, url) && !url.searchParams.has('partNumber');
   return method === 'POST' && (url.searchParams.has('uploads') || (url.searchParams.has('uploadId') && !url.searchParams.has('partNumber')));
 }
 
+// What a read-and-write key's soft delete answers itself: deleting an object (aborting a multipart
+// upload removes nothing stored, and deleting a bucket only works when it is empty) and batch delete.
+export const softDeletes = (method, url) => (method === 'DELETE' && /^\/[^/]+\/./.test(url.pathname) && !url.searchParams.has('uploadId'))
+  || (method === 'POST' && url.searchParams.has('delete'));
+
+/** The bucket and object key a path-style request names, decoded; key is null for the bucket itself. null: undecodable. */
+export function target(url) {
+  const m = /^\/([^/]+)(?:\/(.+))?$/.exec(url.pathname);
+  if (!m) return null;
+  try { return { bucket: decodeURIComponent(m[1]), key: m[2] === undefined ? null : decodeURIComponent(m[2]) }; } catch { return null; }
+}
+
+/** A ListBuckets answer without the trash. */
+export const hideDotBuckets = (xml) => xml.replace(/<Bucket>\s*<Name>\.[\s\S]*?<\/Bucket>/g, '');
+
+async function readBody(req, max) {
+  const chunks = []; let size = 0;
+  for await (const chunk of req) { size += chunk.length; if (size > max) throw new Error('body too large'); chunks.push(chunk); }
+  return Buffer.concat(chunks);
+}
+
 // pendingBytes: uploads in progress plus uploads finished since the last usage measurement.
 export function decide({ method, headers, url }, id, state, pendingBytes = 0) {
   if (!id) return refuse(403, 'AccessDenied', 'Requests must be signed with a Harbor access key.');
   if (!state || state.status !== 'active') return refuse(403, 'InvalidAccessKeyId', 'The access key does not exist or has been revoked.');
+  // The trash (`.trash`, trash.mjs) and any other dot folder are not buckets: S3 never reaches them.
+  if (/^\/(?:\.|%2e)/i.test(url.pathname)) return refuse(404, 'NoSuchBucket', 'The specified bucket does not exist.');
   const write = ['PUT', 'POST', 'DELETE', 'PATCH'].includes(method);
   const access = accessOf(state);
   if (write && access === 'read') return refuse(403, 'AccessDenied', 'This access key is read only.');
@@ -100,10 +126,11 @@ function sendError(req, res, { status, code, message }) {
 
 // signedByHolder(accessKeyId, request): whether a request the edge refuses itself was really signed
 // with that key; without it no refusal is reported as "full".
-// probeObject(accessKeyId, request): 'exists', 'absent' or 'unsigned', for append-only keys (keys.mjs).
-export function createEdge({ keys, activity, signedByHolder, probeObject, upstreamPort, tempDir, minFreeBytes = 0, freeBytes }) {
+// storage: the edge's own operations on an account's storage, for soft delete and overwrite checks (trash.mjs).
+export function createEdge({ keys, activity, signedByHolder, storage, upstreamPort, tempDir, minFreeBytes = 0, freeBytes }) {
   const inFlight = new Map();  // access key id -> open requests
-  const probing = new Map();   // access key id -> object checks running, counted against the same limit
+  const probing = new Map();   // access key id -> storage operations running, counted against the same limit
+  const locked = new Set();    // "tenant\nbucket/key" of objects being deleted, checked or uploaded over
   const reserved = new Map();  // tenant -> bytes of uploads in progress
   let inFlightBytes = 0; // declared size of uploads still arriving, across tenants
   const completes = new Map(); // upload -> promise of the first CompleteMultipartUpload result
@@ -113,13 +140,25 @@ export function createEdge({ keys, activity, signedByHolder, probeObject, upstre
   freeBytes ??= async () => { const s = await statfs(tempDir); return s.bavail * s.bsize; };
 
   // Forwards the request unchanged (the Host header is part of the signature).
-  function forward(req, res, { capture = false, keepOnDisconnect = false, maxBody = null } = {}) {
+  // rewrite: a function over a small answer's body, which is then sent with its new length.
+  function forward(req, res, { capture = false, keepOnDisconnect = false, maxBody = null, rewrite = null } = {}) {
     return new Promise((resolve, reject) => {
       const headers = { ...req.headers };
       delete headers.expect; // already answered by this listener
       const upstream = http.request({ host: '127.0.0.1', port: upstreamPort, method: req.method, path: req.url, headers }, (up) => {
-        if (!res.destroyed) res.writeHead(up.statusCode, up.headers);
         const result = { status: up.statusCode, headers: up.headers, body: null };
+        if (rewrite && up.statusCode === 200) {
+          const chunks = [];
+          up.on('data', (chunk) => chunks.push(chunk));
+          up.on('end', () => {
+            const out = Buffer.from(rewrite(Buffer.concat(chunks).toString('utf8')));
+            if (!res.destroyed) { res.writeHead(up.statusCode, { ...up.headers, 'content-length': out.length }); res.end(out); }
+            resolve(result);
+          });
+          up.on('error', reject);
+          return;
+        }
+        if (!res.destroyed) res.writeHead(up.statusCode, up.headers);
         if (capture) { // small XML answer: keep it so a retry can be given the same outcome
           const chunks = [];
           up.on('data', (chunk) => chunks.push(chunk));
@@ -167,21 +206,70 @@ export function createEdge({ keys, activity, signedByHolder, probeObject, upstre
         return sendError(req, res, refuse(503, 'ServiceUnavailable', 'Harbor cannot check access keys right now. Retry shortly.'));
       }
     }
-    // An append-only key may not replace an object. Asked only of requests that would otherwise pass.
-    if (state && accessOf(state) === 'append' && mayReplace(req.method, url) && !decide({ method: req.method, headers: req.headers, url }, id, state)
+    // Requests the edge handles itself before (or instead of) rclone, and only those that would
+    // otherwise pass: a read-and-write key's deletes go to the trash, and so does what its upload
+    // replaces; a read-and-add key may not replace anything. Each counts against the key's limit,
+    // and the object stays locked, across all keys of the account, until the request is answered.
+    const access = state && accessOf(state);
+    const deleting = access === 'write' && softDeletes(req.method, url);
+    if (state && !decide({ method: req.method, headers: req.headers, url }, id, state)
+      && (deleting || (access === 'write' && mayReplace(req.method, url) && !url.searchParams.has('uploads')) || (access === 'append' && mayReplace(req.method, url)))
       && !(req.method === 'POST' && completes.has(`${state.tenant}\n${url.pathname}\n${url.searchParams.get('uploadId')}`))) { // a retried completion replays its answer
       if ((inFlight.get(id) ?? 0) + (probing.get(id) ?? 0) >= MAX_CONCURRENT_PER_KEY) return sendError(req, res, refuse(503, 'SlowDown', 'Too many concurrent requests for this access key.'));
       probing.set(id, (probing.get(id) ?? 0) + 1);
-      let found;
-      try { found = await probeObject(id, { method: req.method, rawUrl: req.url, headers: req.headers }); } catch (error) {
-        console.error(`object check failed: ${error.message}`);
-        return sendError(req, res, refuse(503, 'ServiceUnavailable', 'Harbor cannot check this upload right now. Retry shortly.'));
+      const unavailable = (error) => {
+        console.error(`storage operation failed: ${error.message}`);
+        return sendError(req, res, refuse(503, 'ServiceUnavailable', 'Harbor cannot complete this request right now. Retry shortly.'));
+      };
+      try {
+        const where = target(url);
+        if (!where) return sendError(req, res, refuse(400, 'InvalidURI', 'The object name could not be decoded.'));
+        let batch = null; // a DeleteObjects request: its body is read here, as rclone never sees it
+        if (deleting && req.method === 'POST') {
+          if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();
+          const body = await readBody(req, MAX_DELETE_BODY).catch(() => null);
+          const parsed = body && parseDeleteRequest(body.toString('utf8'));
+          if (!parsed) return sendError(req, res, refuse(400, 'MalformedXML', 'The delete request could not be read.'));
+          batch = { body, ...parsed };
+        }
+        let env;
+        try { env = await storage.open(id, { method: req.method, rawUrl: req.url, headers: req.headers }, batch?.body ?? null); } catch (error) { return unavailable(error); }
+        if (!env) return sendError(req, res, refuse(403, 'SignatureDoesNotMatch', 'The request signature does not match the access key.'));
+        const objects = batch ? batch.keys : [where.key];
+        // These names reach rclone's command line, where a "." or ".." segment would name another place.
+        if (objects.some((k) => k.split('/').some((part) => part === '.' || part === '..' || part === ''))) {
+          return sendError(req, res, refuse(400, 'InvalidArgument', 'Object names with empty, "." or ".." path segments are not supported.'));
+        }
+        const names = objects.map((k) => `${state.tenant}\n${where.bucket}/${k}`);
+        if (names.some((n) => locked.has(n))) return sendError(req, res, refuse(503, 'SlowDown', 'Another request is writing this object. Retry shortly.'));
+        for (const n of names) locked.add(n);
+        const unlock = () => { for (const n of names) locked.delete(n); };
+        res.once('close', unlock); // held until the request has been answered
+        if (deleting) {
+          // Answered here, not forwarded: rclone would try to remove what is no longer there, which
+          // some backends report as an error. This key's listing may show the objects until its
+          // directory cache expires (15 s), as other keys' listings already can.
+          try { await storage.toTrash(env, where.bucket, objects); } catch (error) { return unavailable(error); }
+          activity.used(id);
+          activity.wrote(state.tenant);
+          if (res.destroyed) return;
+          if (!batch) { res.writeHead(204); return res.end(); }
+          const xml = deleteResult(objects, batch.quiet);
+          res.writeHead(200, { 'content-type': 'application/xml', 'content-length': Buffer.byteLength(xml) });
+          return res.end(xml);
+        }
+        try {
+          if (await storage.exists(env, where.bucket, where.key)) {
+            if (access === 'append') return sendError(req, res, refuse(403, 'AccessDenied', 'This access key can add objects but not replace them. Upload under a new name.'));
+            // shortcut: if the upload is then refused (quota re-checked below) or fails, the old version
+            // stays in the trash, restorable, rather than in place; move it after the upload if this matters.
+            await storage.toTrash(env, where.bucket, [where.key]); // the version this upload replaces
+          }
+        } catch (error) { return unavailable(error); }
       } finally {
         probing.set(id, probing.get(id) - 1);
         if (!probing.get(id)) probing.delete(id);
       }
-      if (found === 'unsigned') return sendError(req, res, refuse(403, 'SignatureDoesNotMatch', 'The request signature does not match the access key.'));
-      if (found === 'exists') return sendError(req, res, refuse(403, 'AccessDenied', 'This access key can add objects but not replace them. Upload under a new name.'));
       // Read the state again: nothing may await between reading it and reserving quota below.
       try { state = await keys.get(id); } catch {
         return sendError(req, res, refuse(503, 'ServiceUnavailable', 'Harbor cannot check access keys right now. Retry shortly.'));
@@ -277,7 +365,8 @@ export function createEdge({ keys, activity, signedByHolder, probeObject, upstre
 
     // Only PUT bodies become stored data; the XML of a batch delete is not held to an upload size.
     const maxBody = req.method === 'PUT' ? bodyCap(req.headers, length) : null;
-    try { done(await forward(req, res, { maxBody })); } catch (error) {
+    const rewrite = req.method === 'GET' && url.pathname === '/' ? hideDotBuckets : null; // ListBuckets
+    try { done(await forward(req, res, { maxBody, rewrite })); } catch (error) {
       done(null);
       if (!res.headersSent) sendError(req, res, error?.message === 'body exceeds declared size'
         ? refuse(400, 'EntityTooLarge', 'The upload was larger than the size it declared.')

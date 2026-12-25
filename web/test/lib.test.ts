@@ -26,10 +26,10 @@ test('quota: trial, then 250 GB per block', () => {
 });
 
 test('key state', () => {
-  const key = { access: 'append' as const, readOnly: false, expiresAt: null, revokedAt: null };
+  const key = { access: 'write' as const, readOnly: false, expiresAt: null, revokedAt: null };
   const owner = { tenant: 'u_aaaaaaaaaaaaaaaa', blocks: 0, usedBytes: 100 };
   const now = new Date('2026-12-15T00:00:00Z');
-  assert.deepEqual(keyState(key, owner, now), { status: 'active', access: 'append', readOnly: false, tenant: owner.tenant, writable: true, remainingBytes: FREE_BYTES - 100 });
+  assert.deepEqual(keyState(key, owner, now), { status: 'active', access: 'write', readOnly: false, tenant: owner.tenant, writable: true, remainingBytes: FREE_BYTES - 100 });
   assert.equal(keyState({ ...key, access: 'read' }, owner, now).readOnly, true);
   assert.equal(keyState({ ...key, readOnly: true }, owner, now).access, 'read', 'a read-only key from an older web app');
   assert.equal(keyState({ ...key, revokedAt: now }, owner, now).status, 'revoked');

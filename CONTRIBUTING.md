@@ -9,7 +9,7 @@ Small, focused pull requests are welcome. Open an issue before a substantial des
 | `gateway/` | S3 gateway: Node (no npm dependencies) around a pinned rclone. `src/edge.mjs` is the deny-only proxy, `src/keys.mjs` the key cache and quota ledger, `src/auth-proxy.mjs` rclone's auth proxy, `src/admin.mjs` the private admin listener. |
 | `web/` | Next.js dashboard and internal API, Drizzle ORM on Postgres, Logto sign-in, Stripe billing. Migrations are in `web/drizzle/`. Billing rules (prices, limits, refunds) are pure functions in `web/src/lib/plans.ts`; Stripe calls live in `web/src/lib/stripe.ts`. |
 | `web/src/content/resources/` | The public comparison pages at `/resources`, one TypeScript file per competitor. See below. |
-| `docs/` | Configuration, deployment and the Coolify staging guide. |
+| `docs/` | Configuration, deployment and the staging guide. |
 
 ## Tests
 

@@ -15,6 +15,10 @@ export const users = pgTable('users', {
   blocks: integer('blocks').notNull().default(0),
   usedBytes: bigint('used_bytes', { mode: 'number' }).notNull().default(0),
   buckets: jsonb('buckets').$type<BucketUsage[]>().notNull().default([]),
+  // The trash (what read-and-write keys deleted or replaced), as last measured: part of usedBytes.
+  // trashOldestAt: when its oldest deletion was made; the scheduler purges deletions 30 days old.
+  trashBytes: bigint('trash_bytes', { mode: 'number' }).notNull().default(0),
+  trashOldestAt: at('trash_oldest_at'),
   usageMeasuredAt: at('usage_measured_at'),
   usageDirty: boolean('usage_dirty').notNull().default(false),
   // Set while a measurement runs. One left behind by a stopped process marks the tenant for retry.
@@ -97,8 +101,9 @@ export const accessKeys = pgTable('access_keys', {
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   label: text('label').notNull(),
   wrappedSecret: text('wrapped_secret').notNull(),
-  // read, append (add objects, never replace or delete them) or write. See KEY_ACCESS.
-  access: text('access').$type<'read' | 'append' | 'write'>().notNull().default('append'),
+  // read, append (add objects, never replace or delete them) or write (deletes and replaces go to
+  // the trash). See KEY_ACCESS.
+  access: text('access').$type<'read' | 'append' | 'write'>().notNull().default('write'),
   // shortcut: kept for the rolling update: written as access = 'read', and true wins over access (keyAccess),
   // since a web app from before `access` sets only this. Drop both in the next release.
   readOnly: boolean('read_only').notNull().default(false),
