@@ -46,7 +46,8 @@ export const bodyCap = (headers, length) => (headers['content-length'] === undef
 export function storesObject(method, url) {
   if (!/^\/[^/]+\/./.test(url.pathname)) return false;
   const names = [...url.searchParams.keys()];
-  if (method === 'PUT') return names.every((n) => n === 'partNumber' || n === 'uploadId' || n.startsWith('X-Amz-'));
+  // x-id names the operation (AWS SDK v3 sends ?x-id=PutObject); rclone stores the object either way.
+  if (method === 'PUT') return names.every((n) => n === 'partNumber' || n === 'uploadId' || n === 'x-id' || n.startsWith('X-Amz-'));
   return method === 'POST' && url.searchParams.has('uploadId');
 }
 
@@ -59,10 +60,26 @@ export function mayReplace(method, url) {
   return method === 'POST' && (url.searchParams.has('uploads') || (url.searchParams.has('uploadId') && !url.searchParams.has('partNumber')));
 }
 
-// What a read-and-write key's soft delete answers itself: deleting an object (aborting a multipart
-// upload removes nothing stored, and deleting a bucket only works when it is empty) and batch delete.
-export const softDeletes = (method, url) => (method === 'DELETE' && /^\/[^/]+\/./.test(url.pathname) && !url.searchParams.has('uploadId'))
-  || (method === 'POST' && url.searchParams.has('delete'));
+// rclone's S3 router (gofakes3 routing.go, pinned with rclone) sends a request with any of these
+// to a handler of its own (or refuses it) before it would treat it as a plain object request.
+const ROUTED_ELSEWHERE = ['tagging', 'accelerate', 'acl', 'analytics', 'cors', 'encryption', 'intelligent-tiering', 'inventory',
+  'legal-hold', 'lifecycle', 'logging', 'metadataTable', 'metrics', 'notification', 'object-lock', 'ownershipControls', 'policy',
+  'policyStatus', 'publicAccessBlock', 'replication', 'requestPayment', 'restore', 'retention', 'select', 'torrent', 'website',
+  'attributes', 'location', 'uploads', 'versioning', 'versions'];
+const routedElsewhere = (url) => ROUTED_ELSEWHERE.some((q) => url.searchParams.has(q));
+// uploadId and versionId count there only with a value ('null' is no version).
+const aborts = (url) => !!url.searchParams.get('uploadId');
+const versioned = (url) => !['', 'null', null].includes(url.searchParams.get('versionId'));
+/** A DELETE that rclone would answer by deleting the object's data. */
+export const deletesObject = (method, url) => method === 'DELETE' && /^\/[^/]+\/./.test(url.pathname)
+  && !routedElsewhere(url) && !url.searchParams.has('delete') && !aborts(url) && !versioned(url);
+/** A DELETE that only aborts a multipart upload, which removes nothing stored. */
+export const abortsUpload = (method, url) => method === 'DELETE' && !routedElsewhere(url) && !url.searchParams.has('delete') && aborts(url);
+// What a read-and-write key's soft delete answers itself: deleting an object, and batch delete
+// (POST ?delete on a bucket). Anything else is left to rclone, which deletes no data for it; a bucket
+// is deleted only when empty.
+export const softDeletes = (method, url) => deletesObject(method, url)
+  || (method === 'POST' && url.searchParams.has('delete') && /^\/[^/]+\/?$/.test(url.pathname) && !routedElsewhere(url));
 
 /**
  * Whether rclone reads the same path the edge checked. Its S3 router decodes the raw path and strips
@@ -101,8 +118,8 @@ export function decide({ method, headers, url }, id, state, pendingBytes = 0) {
   const write = ['PUT', 'POST', 'DELETE', 'PATCH'].includes(method);
   const access = accessOf(state);
   if (write && access === 'read') return refuse(403, 'AccessDenied', 'This access key is read only.');
-  // Append-only: aborting an unfinished multipart upload is fine, it removes nothing stored.
-  const deletes = method === 'DELETE' ? !url.searchParams.has('uploadId') : method === 'POST' && url.searchParams.has('delete');
+  // Read and add: of all DELETEs only aborting an unfinished multipart upload is fine, it removes nothing stored.
+  const deletes = method === 'DELETE' ? !abortsUpload(method, url) : method === 'POST' && url.searchParams.has('delete');
   if (deletes && access === 'append') return refuse(403, 'AccessDenied', 'This access key can add objects but not delete them.');
   // The only POSTs let through are starting or completing a multipart upload and batch delete.
   // Anything else (a browser form upload to the bucket) would store data that is not counted.

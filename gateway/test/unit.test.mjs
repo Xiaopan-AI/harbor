@@ -89,7 +89,8 @@ test('edge decisions', () => {
   assert.equal(code(request('PUT', '/b/k', { 'content-length': '10' }), ID, append), null);
   assert.equal(code(request('POST', '/b/k?uploads'), ID, append), null);
   assert.equal(code(request('DELETE', '/b/k?uploadId=u'), ID, append), null);
-  for (const r of [request('DELETE', '/b/k'), request('DELETE', '/b'), request('POST', '/b?delete')]) assert.equal(code(r, ID, append), 'AccessDenied');
+  for (const r of [request('DELETE', '/b/k'), request('DELETE', '/b'), request('POST', '/b?delete'),
+    request('DELETE', '/b/k?uploadId='), request('DELETE', '/b/k?uploadId=u&versioning')]) assert.equal(code(r, ID, append), 'AccessDenied', r.url.href);
   assert.equal(code(request('PUT', '/b/k'), ID, active({ access: 'read' })), 'AccessDenied');
   assert.equal(code(request('DELETE', '/b/k'), ID, active({ access: 'write' })), null);
   // over quota or suspended: no new data, but reads and deletes still work
@@ -374,6 +375,15 @@ test('target and softDeletes', () => {
   assert.equal(softDeletes('DELETE', u('/b/k')), true);
   assert.equal(softDeletes('POST', u('/b?delete')), true);
   assert.equal(softDeletes('DELETE', u('/b/k?uploadId=u')), false, 'aborting an upload');
+  assert.equal(softDeletes('DELETE', u('/b/k?tagging')), false, 'removing only its tags');
+  assert.equal(softDeletes('DELETE', u('/b/k?versionId=v')), false);
+  assert.equal(softDeletes('DELETE', u('/b/k?versionId=')), true, 'rclone deletes the object for an empty versionId');
+  assert.equal(softDeletes('DELETE', u('/b/k?versionId=null')), true);
+  assert.equal(softDeletes('DELETE', u('/b/k?uploadId=')), true, 'and for an empty uploadId');
+  assert.equal(softDeletes('DELETE', u('/b/k?acl')), false, 'rclone refuses it');
+  assert.equal(softDeletes('POST', u('/b/k?delete')), false, 'batch delete is a bucket request');
+  assert.equal(softDeletes('DELETE', u('/b/k?x-id=DeleteObject')), true, 'what AWS SDK v3 sends');
+  assert.equal(softDeletes('DELETE', u('/b/k?anything')), true, 'rclone deletes the object for any other query');
   assert.equal(softDeletes('DELETE', u('/b')), false, 'deleting an empty bucket');
 });
 
@@ -538,6 +548,8 @@ test('storesObject: only object and part uploads, and multipart completions', ()
   assert.equal(storesObject('PUT', u('/b/k')), true);
   assert.equal(storesObject('PUT', u('/b/k?partNumber=1&uploadId=u')), true);
   assert.equal(storesObject('PUT', u('/b/k?X-Amz-Signature=s')), true);
+  assert.equal(storesObject('PUT', u('/b/k?x-id=PutObject')), true, 'what AWS SDK v3 sends');
+  assert.equal(mayReplace('PUT', u('/b/k?x-id=PutObject')), true);
   assert.equal(storesObject('POST', u('/b/k?uploadId=u')), true);
   assert.equal(storesObject('PUT', u('/b')), false, 'creating a bucket');
   assert.equal(storesObject('PUT', u('/b/')), false);
