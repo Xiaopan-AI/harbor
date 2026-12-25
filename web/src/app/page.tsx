@@ -30,6 +30,7 @@ const FAQ = [
 // Directory listings that link back to us. Add one line per badge; height is unified in CSS.
 const BADGES = [
   { href: 'https://another.directory/tools/harbr-one', src: 'https://another.directory/badges/listed-light.svg', alt: 'Listed on Another Directory', width: 214, height: 48 },
+  { href: 'https://www.producthunt.com/products/harbr-one?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-harbr-one', src: 'https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1381551&theme=neutral&t=1798161830142', alt: 'harbr.one - A quiet place for your backups. | Product Hunt', width: 250, height: 54 },
 ];
 
 export default async function Landing({ searchParams }: { searchParams: Promise<{ ref?: string | string[] }> }) {
