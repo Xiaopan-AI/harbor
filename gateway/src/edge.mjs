@@ -103,9 +103,9 @@ export function samePath(raw, url) {
 
 /** The bucket and object key a path-style request names, decoded; key is null for the bucket itself. null: undecodable. */
 export function target(url) {
-  const m = /^\/([^/]+)(?:\/(.+))?$/.exec(url.pathname);
+  const m = /^\/([^/]+)(?:\/(.*))?$/.exec(url.pathname); // a trailing slash still names the bucket, as objectRoute reads it
   if (!m) return null;
-  try { return { bucket: decodeURIComponent(m[1]), key: m[2] === undefined ? null : decodeURIComponent(m[2]) }; } catch { return null; }
+  try { return { bucket: decodeURIComponent(m[1]), key: m[2] ? decodeURIComponent(m[2]) : null }; } catch { return null; }
 }
 
 /** A ListBuckets answer without the trash. */

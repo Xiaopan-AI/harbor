@@ -207,6 +207,7 @@ test('edge: reports a tenant full on a refused upload and stored on a successful
   assert.equal((await fetch(`${e.url}/b/small`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
   assert.equal((await fetch(`${e.url}/b/small`, { method: 'DELETE', headers: e.auth })).status, 204);
   assert.equal((await fetch(`${e.url}/b?delete`, { method: 'POST', body: '<Delete><Object><Key>a</Key></Object></Delete>', headers: e.auth })).status, 200);
+  assert.equal((await fetch(`${e.url}/b/?delete`, { method: 'POST', body: '<Delete><Object><Key>a</Key></Object></Delete>', headers: e.auth })).status, 200);
   assert.equal((await fetch(`${e.url}/b/k?uploads`, { method: 'POST', headers: e.auth })).status, 200);
   assert.deepEqual(e.marks.stored, ['u_aaaaaaaaaaaaaaaa'], 'deletes and starting a multipart upload are not uploads');
   e.close();
@@ -374,6 +375,7 @@ test('target and softDeletes', () => {
   const u = (path) => new URL(`http://x${path}`);
   assert.deepEqual(target(u('/b/db/a%20b.sql')), { bucket: 'b', key: 'db/a b.sql' });
   assert.deepEqual(target(u('/b')), { bucket: 'b', key: null });
+  assert.deepEqual(target(u('/b/')), { bucket: 'b', key: null });
   assert.equal(target(u('/b/%E0%A4%A')), null);
   assert.equal(softDeletes('DELETE', u('/b/k')), true);
   assert.equal(softDeletes('POST', u('/b?delete')), true);
