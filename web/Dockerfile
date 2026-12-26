@@ -12,7 +12,7 @@ FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4f
 LABEL org.opencontainers.image.title="Harbor web" \
       org.opencontainers.image.source="https://github.com/Xiaopan-AI/harbor" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.version="0.3.1"
+      org.opencontainers.image.version="0.4.0"
 ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000 NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
 COPY --from=build /app/.next/standalone ./

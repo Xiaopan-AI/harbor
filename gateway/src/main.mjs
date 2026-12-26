@@ -11,7 +11,7 @@ import { createEdge } from './edge.mjs';
 import { createAdmin } from './admin.mjs';
 import { serveArgs, serveEnv } from './rclone.mjs';
 
-const VERSION = '0.3.1';
+const VERSION = '0.4.0';
 const DRAIN_MS = 100_000; // keep below the platform's stop grace period
 const command = process.argv[2] ?? 'serve';
 
