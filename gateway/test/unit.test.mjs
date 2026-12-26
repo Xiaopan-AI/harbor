@@ -8,9 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigError, loadConfig } from '../src/config.mjs';
 import { tokenEquals, unwrap, wrap } from '../src/crypto.mjs';
-import { accessKeyId, bodyCap, createEdge, decide, declaredLength, storesObject } from '../src/edge.mjs';
-import { createActivity, createKeyCache, createLedger, createSignatureCheck } from '../src/keys.mjs';
+import { accessKeyId, bodyCap, createEdge, decide, declaredLength, hideDotBuckets, mayReplace, samePath, softDeletes, storesObject, target } from '../src/edge.mjs';
+import { accessOf, createActivity, createKeyCache, createLedger, createSignatureCheck } from '../src/keys.mjs';
 import { verifySigV4 } from '../src/sigv4.mjs';
+import { createStorage, deleteResult, parseDeleteRequest, payloadMatches, stamp, stampTime, STAMP } from '../src/trash.mjs';
 import { setImmediate as tick } from 'node:timers/promises';
 import { rcloneEnv, serveArgs } from '../src/rclone.mjs';
 
@@ -82,6 +83,16 @@ test('edge decisions', () => {
   // read-only key
   assert.equal(code(request('GET', '/b/k'), ID, active({ readOnly: true })), null);
   for (const m of ['PUT', 'POST', 'DELETE']) assert.equal(code(request(m, '/b/k'), ID, active({ readOnly: true })), 'AccessDenied');
+  // append-only key: reads and new objects, never deletes; aborting an unfinished upload is fine
+  const append = active({ access: 'append' });
+  assert.equal(code(request('GET', '/b/k'), ID, append), null);
+  assert.equal(code(request('PUT', '/b/k', { 'content-length': '10' }), ID, append), null);
+  assert.equal(code(request('POST', '/b/k?uploads'), ID, append), null);
+  assert.equal(code(request('DELETE', '/b/k?uploadId=u'), ID, append), null);
+  for (const r of [request('DELETE', '/b/k'), request('DELETE', '/b'), request('POST', '/b?delete'),
+    request('DELETE', '/b/k?uploadId='), request('DELETE', '/b/k?uploadId=u&tagging')]) assert.equal(code(r, ID, append), 'AccessDenied', r.url.href);
+  assert.equal(code(request('PUT', '/b/k'), ID, active({ access: 'read' })), 'AccessDenied');
+  assert.equal(code(request('DELETE', '/b/k'), ID, active({ access: 'write' })), null);
   // over quota or suspended: no new data, but reads and deletes still work
   const full = active({ writable: false });
   assert.equal(code(request('PUT', '/b/k'), ID, full), 'QuotaExceeded');
@@ -158,10 +169,10 @@ async function edgeWith(upstreamHandler, state = active(), options = {}) {
   await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
   const marks = { used: [], wrote: [], full: [], stored: [] };
   const keys = createKeyCache({ webUrl: 'http://web', token: 't', fetchImpl: async (url) => ({ status: 200, json: async () => ({ ...(typeof state === 'function' ? state(url) : state) }) }) });
-  const edge = createEdge({ keys, ...options, activity: { used: (k) => marks.used.push(k), wrote: (t) => marks.wrote.push(t), full: (t) => marks.full.push(t), stored: (t) => marks.stored.push(t) },
+  const edge = createEdge({ keys, storage: fakeStorage(), ...options, activity: { used: (k) => marks.used.push(k), wrote: (t) => marks.wrote.push(t), full: (t) => marks.full.push(t), stored: (t) => marks.stored.push(t) },
     upstreamPort: upstream.address().port, tempDir: dir });
   await new Promise((r) => edge.listen(0, '127.0.0.1', r));
-  const authFor = (id) => ({ authorization: `AWS4-HMAC-SHA256 Credential=${id}/20261215/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=ab` });
+  const authFor = (id) => ({ authorization: `AWS4-HMAC-SHA256 Credential=${id}/20261215/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=ab`, 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' });
   const auth = authFor(ID);
   return { keys, authFor, port: edge.address().port, url: `http://127.0.0.1:${edge.address().port}`, auth, marks, close: () => { edge.close(); upstream.close(); edge.closeAllConnections(); upstream.closeAllConnections(); } };
 }
@@ -194,8 +205,9 @@ test('edge: reports a tenant full on a refused upload and stored on a successful
   await tick();
   assert.deepEqual(e.marks.full, ['u_aaaaaaaaaaaaaaaa']);
   assert.equal((await fetch(`${e.url}/b/small`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
-  assert.equal((await fetch(`${e.url}/b/small`, { method: 'DELETE', headers: e.auth })).status, 200);
-  assert.equal((await fetch(`${e.url}/b?delete`, { method: 'POST', body: '<Delete/>', headers: e.auth })).status, 200);
+  assert.equal((await fetch(`${e.url}/b/small`, { method: 'DELETE', headers: e.auth })).status, 204);
+  assert.equal((await fetch(`${e.url}/b?delete`, { method: 'POST', body: '<Delete><Object><Key>a</Key></Object></Delete>', headers: e.auth })).status, 200);
+  assert.equal((await fetch(`${e.url}/b/?delete`, { method: 'POST', body: '<Delete><Object><Key>a</Key></Object></Delete>', headers: e.auth })).status, 200);
   assert.equal((await fetch(`${e.url}/b/k?uploads`, { method: 'POST', headers: e.auth })).status, 200);
   assert.deepEqual(e.marks.stored, ['u_aaaaaaaaaaaaaaaa'], 'deletes and starting a multipart upload are not uploads');
   e.close();
@@ -268,11 +280,304 @@ test('edge: a multipart completion that fails inside a 200 is not an upload that
   e.close();
 });
 
+test('accessOf: web apps that send only readOnly keep their old meaning', () => {
+  assert.equal(accessOf({ readOnly: true }), 'read');
+  assert.equal(accessOf({ readOnly: false }), 'write');
+  assert.equal(accessOf({ access: 'append', readOnly: false }), 'append');
+});
+
+test('mayReplace: whole-object writes and multipart start and completion, not parts or buckets', () => {
+  const u = (path) => new URL(`http://x${path}`);
+  assert.equal(mayReplace('PUT', u('/b/k')), true);
+  assert.equal(mayReplace('POST', u('/b/k?uploads')), true);
+  assert.equal(mayReplace('POST', u('/b/k?uploadId=u')), true);
+  assert.equal(mayReplace('PUT', u('/b/k?partNumber=1&uploadId=u')), false);
+  assert.equal(mayReplace('PUT', u('/b')), false);
+  assert.equal(mayReplace('GET', u('/b/k')), false);
+});
+
+test('trash: deletion folder names sort by time and parse back', () => {
+  const t = Date.UTC(2026, 11, 25, 12, 0, 0, 123);
+  const name = stamp(t);
+  assert.match(name, STAMP);
+  assert.equal(stampTime(name), t);
+  assert.ok(stamp(t) < stamp(t + 1) || stamp(t).slice(0, 19) < stamp(t + 1).slice(0, 19));
+  assert.ok(Number.isNaN(stampTime('backups')));
+});
+
+test('trash: DeleteObjects bodies are read and answered as S3 does', () => {
+  const xml = '<?xml version="1.0"?><Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Quiet>true</Quiet>'
+    + '<Object><Key>db/a&amp;b.sql</Key></Object><Object><Key>x&#47;y</Key><VersionId>v</VersionId></Object></Delete>';
+  assert.deepEqual(parseDeleteRequest(xml), { keys: ['db/a&b.sql', 'x/y'], quiet: true, conditional: false });
+  assert.equal(parseDeleteRequest('<Delete><Object><Key>k</Key><ETag>"e"</ETag></Object></Delete>').conditional, true);
+  assert.match(deleteResult(['a<b'], false), /<Deleted><Key>a&#60;b<\/Key><\/Deleted>/);
+  assert.doesNotMatch(deleteResult(['a'], true), /<Deleted>/);
+  assert.equal(parseDeleteRequest('<Delete></Delete>'), null);
+  assert.deepEqual(parseDeleteRequest('<Delete><!-- <Object><Key>victim</Key></Object> --><Object><Key>requested</Key></Object></Delete>').keys, ['requested'], 'not what a comment holds');
+  assert.deepEqual(parseDeleteRequest('<Delete><Object><Key><![CDATA[a&amp;<b>]]></Key></Object></Delete>').keys, ['a&amp;<b>'], 'CDATA is text');
+  assert.deepEqual(parseDeleteRequest('<Delete><Object><Key>k</Key></Object><![CDATA[<Object><Key>victim</Key></Object>]]></Delete>').keys, ['k']);
+  assert.deepEqual(parseDeleteRequest('<?xml version="1.0" encoding="UTF-8"?>\n<Delete><Object><Key>k</Key></Object></Delete>').keys, ['k']);
+  assert.equal(parseDeleteRequest('<!DOCTYPE x [<!ENTITY e "victim">]><Delete><Object><Key>&e;</Key></Object></Delete>'), null);
+  assert.equal(parseDeleteRequest('<Delete><!-- <Object><Key>victim</Key></Object></Delete>'), null, 'an unterminated comment');
+  assert.equal(parseDeleteRequest('<Delete><Object><Key>a</Key><Key>b</Key></Object></Delete>'), null);
+  assert.equal(parseDeleteRequest('<Delete><Object><VersionId>v</VersionId></Object><Object><Key>b</Key></Object></Delete>'), null, 'an Object without a Key');
+  assert.equal(parseDeleteRequest('<Other/>'), null);
+  const body = Buffer.from(xml);
+  const hash = (b) => import('node:crypto').then(({ createHash }) => createHash('sha256').update(b).digest('hex'));
+  return hash(body).then((h) => {
+    assert.equal(payloadMatches({ 'x-amz-content-sha256': h }, body), true);
+    assert.equal(payloadMatches({ 'x-amz-content-sha256': h }, Buffer.from(xml.replace('a&amp;b', 'other'))), false, 'a swapped body');
+    assert.equal(payloadMatches({ 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' }, body), true);
+    assert.equal(payloadMatches({}, body), false);
+    assert.equal(payloadMatches({}, body, true), true, 'a presigned URL without the header is unsigned-payload');
+    assert.equal(payloadMatches({ 'x-amz-content-sha256': '0'.repeat(64) }, body, true), false, 'but a hash it does sign must match');
+  });
+});
+
+test('edge: the trash is neither listed nor reachable over S3', async () => {
+  let hits = 0;
+  const list = '<ListAllMyBucketsResult><Buckets><Bucket><Name>.trash</Name><CreationDate>x</CreationDate></Bucket>'
+    + '<Bucket><Name>backups</Name><CreationDate>x</CreationDate></Bucket></Buckets></ListAllMyBucketsResult>';
+  const e = await edgeWith((req, res) => { hits++; res.writeHead(200); res.write(list.slice(0, 40)); res.end(list.slice(40)); }, active()); // chunked
+  const listed = await (await fetch(`${e.url}/`, { headers: e.auth })).text();
+  assert.match(listed, /<Name>backups<\/Name>/);
+  assert.doesNotMatch(listed, /\.trash/);
+  for (const path of ['/.trash', '/.trash/20261225T000000000Z-abcd/b/k', '/%2Etrash/x']) {
+    assert.equal((await fetch(`${e.url}${path}`, { headers: e.auth })).status, 404, path);
+  }
+  assert.equal((await fetch(`${e.url}/.trash/x`, { method: 'DELETE', headers: e.auth })).status, 404);
+  assert.equal(hits, 1);
+  assert.equal(hideDotBuckets('<Bucket><Name>a</Name></Bucket>'), '<Bucket><Name>a</Name></Bucket>');
+  e.close();
+});
+
+test('samePath: only spellings rclone reads the same way pass', () => {
+  const ok = (raw) => samePath(raw, new URL(raw, 'http://edge.invalid'));
+  for (const raw of ['/', '/b', '/b/k', '/b/a%20b.sql?x-id=PutObject', '/b/k%C3%A9', '/b/k?prefix=a%2Fb']) assert.equal(ok(raw), true, raw);
+  for (const raw of ['/%2f.trash', '/%2F.trash/x', '//.trash', '/b/x/../y', '/b/./k', '/b/%2e%2e/k', '/b/%E0%A4%A', '/backups%2Ffile', '/b/a%2fb']) assert.equal(ok(raw), false, raw);
+});
+
+test('edge: alternate spellings of the trash are refused before rclone', async () => {
+  let hits = 0;
+  const e = await edgeWith((_req, res) => { hits++; res.end(); }, active());
+  for (const path of ['/%2f.trash?list-type=2', '/%2F.trash/20261225T000000000Z-abcd/b/k']) {
+    const status = await new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: e.port, path, headers: e.auth }, (res) => { res.resume(); resolve(res.statusCode); });
+      req.on('error', reject); req.end();
+    });
+    assert.equal(status, 400, path);
+  }
+  assert.equal(hits, 0);
+  e.close();
+});
+
+test('target and softDeletes', () => {
+  const u = (path) => new URL(`http://x${path}`);
+  assert.deepEqual(target(u('/b/db/a%20b.sql')), { bucket: 'b', key: 'db/a b.sql' });
+  assert.deepEqual(target(u('/b')), { bucket: 'b', key: null });
+  assert.deepEqual(target(u('/b/')), { bucket: 'b', key: null });
+  assert.equal(target(u('/b/%E0%A4%A')), null);
+  assert.equal(softDeletes('DELETE', u('/b/k')), true);
+  assert.equal(softDeletes('POST', u('/b?delete')), true);
+  assert.equal(softDeletes('DELETE', u('/b/k?uploadId=u')), false, 'aborting an upload');
+  assert.equal(softDeletes('DELETE', u('/b/k?tagging')), false, 'removing only its tags');
+  assert.equal(softDeletes('DELETE', u('/b/k?versionId=v')), false);
+  assert.equal(softDeletes('DELETE', u('/b/k?versionId=')), true, 'rclone deletes the object for an empty versionId');
+  assert.equal(softDeletes('DELETE', u('/b/k?versionId=null')), true);
+  assert.equal(softDeletes('DELETE', u('/b/k?uploadId=')), true, 'and for an empty uploadId');
+  assert.equal(softDeletes('DELETE', u('/b/k?acl')), false, 'rclone refuses it');
+  assert.equal(softDeletes('POST', u('/b/k?delete')), false, 'batch delete is a bucket request');
+  assert.equal(softDeletes('DELETE', u('/b/k?x-id=DeleteObject')), true, 'what AWS SDK v3 sends');
+  assert.equal(softDeletes('DELETE', u('/b/k?anything')), true, 'rclone deletes the object for any other query');
+  assert.equal(softDeletes('DELETE', u('/b')), false, 'deleting an empty bucket');
+});
+
+// A stand-in for trash.mjs's storage: `objects` is what exists; every call is recorded.
+function fakeStorage({ objects = [], signed = true, gate } = {}) {
+  const calls = [];
+  return { calls, objects: new Set(objects),
+    async open(id, request, body) { calls.push(['open', id, request.method, body?.toString()]); if (gate) await gate; return signed ? { env: true } : null; },
+    async exists(_env, bucket, key) { calls.push(['exists', `${bucket}/${key}`]); return this.objects.has(`${bucket}/${key}`); },
+    async toTrash(_env, bucket, keys) { calls.push(['toTrash', bucket, keys]); for (const k of keys) this.objects.delete(`${bucket}/${k}`); } };
+}
+
+test('edge: a read-and-write key\'s deletes go to the trash and are answered without rclone', async () => {
+  let hits = 0;
+  const storage = fakeStorage({ objects: ['b/k', 'b/a', 'b/c'] });
+  const e = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage });
+  assert.equal((await fetch(`${e.url}/b/k`, { method: 'DELETE', headers: e.auth })).status, 204);
+  const body = '<Delete><Object><Key>a</Key></Object><Object><Key>c</Key></Object></Delete>';
+  const many = await fetch(`${e.url}/b?delete`, { method: 'POST', body, headers: e.auth });
+  assert.equal(many.status, 200);
+  assert.match(await many.text(), /<Deleted><Key>a<\/Key><\/Deleted><Deleted><Key>c<\/Key><\/Deleted>/);
+  assert.deepEqual(storage.calls.filter((c) => c[0] === 'toTrash'), [['toTrash', 'b', ['k']], ['toTrash', 'b', ['a', 'c']]]);
+  const swapped = await fetch(`${e.url}/b?delete`, { method: 'POST', body, headers: { ...e.auth, 'x-amz-content-sha256': '0'.repeat(64) } });
+  assert.equal(swapped.status, 400, 'a body that is not the signed one');
+  assert.equal(hits, 0);
+  assert.deepEqual(e.marks.wrote, ['u_aaaaaaaaaaaaaaaa', 'u_aaaaaaaaaaaaaaaa']);
+  assert.equal((await fetch(`${e.url}/b/k?uploadId=u`, { method: 'DELETE', headers: e.auth })).status, 200, 'aborting an upload goes to rclone');
+  assert.equal(hits, 1);
+  e.close();
+});
+
+test('edge: an upload over an object trashes the old version first; a new name is not touched', async () => {
+  const storage = fakeStorage({ objects: ['b/old'] });
+  let order = [];
+  const e = await edgeWith((req, res) => { order.push(`upstream ${req.url}`); req.resume(); req.on('end', () => res.end()); }, active({ remainingBytes: 1e6 }), { storage });
+  assert.equal((await fetch(`${e.url}/b/old`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
+  assert.equal((await fetch(`${e.url}/b/new`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
+  assert.deepEqual(storage.calls.filter((c) => c[0] === 'toTrash'), [['toTrash', 'b', ['old']]]);
+  assert.ok(e.marks.wrote.length >= 1, 'the trash move alone marks usage for measuring');
+  assert.equal((await fetch(`${e.url}/b/p?partNumber=1&uploadId=u`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
+  assert.equal(storage.calls.filter((c) => c[0] === 'exists').length, 2, 'parts are not checked');
+  assert.deepEqual(order, ['upstream /b/old', 'upstream /b/new', 'upstream /b/p?partNumber=1&uploadId=u']);
+  storage.objects.add('b/old');
+  assert.equal((await fetch(`${e.url}/b/old?uploadId=u2&uploads`, { method: 'POST', body: '<x/>', headers: e.auth })).status, 200);
+  assert.deepEqual(storage.calls.filter((c) => c[0] === 'toTrash').at(-1), ['toTrash', 'b', ['old']], 'a completion that also names ?uploads is still a completion');
+  e.close();
+});
+
+test('edge: unsigned or failing storage operations are refused, and nothing is forwarded', async () => {
+  let hits = 0;
+  const e = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage: fakeStorage({ signed: false }) });
+  assert.match(await (await fetch(`${e.url}/b/k`, { method: 'DELETE', headers: e.auth })).text(), /SignatureDoesNotMatch/);
+  e.close();
+  const cStorage = fakeStorage({ objects: ['b/k'] });
+  const c = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage: cStorage });
+  assert.equal((await fetch(`${c.url}/b/k`, { method: 'DELETE', headers: { ...c.auth, 'if-match': '"stale"' } })).status, 501, 'a conditional delete');
+  assert.equal((await fetch(`${c.url}/b?delete`, { method: 'POST', body: '<Delete><Object><Key>k</Key><ETag>"stale"</ETag></Object></Delete>', headers: c.auth })).status, 501);
+  assert.equal(cStorage.calls.some((x) => x[0] === 'toTrash'), false, 'nothing is moved');
+  c.close();
+  const halfway = { ...fakeStorage(), async toTrash() { throw new Error('rclone exited 1 after moving some'); } };
+  const h = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage: halfway });
+  assert.equal((await fetch(`${h.url}/b?delete`, { method: 'POST', body: '<Delete><Object><Key>a</Key></Object><Object><Key>b</Key></Object></Delete>', headers: h.auth })).status, 503);
+  assert.deepEqual(h.marks.wrote, ['u_aaaaaaaaaaaaaaaa'], 'a failed batch move still marks usage');
+  h.close();
+  const broken = { ...fakeStorage(), async open() { throw new Error('web down'); } };
+  const f = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage: broken });
+  assert.equal((await fetch(`${f.url}/b/k`, { method: 'PUT', body: 'x', headers: f.auth })).status, 503);
+  assert.equal((await fetch(`${f.url}/b?delete`, { method: 'POST', body: 'not xml', headers: f.auth })).status, 503, 'the signature is checked first');
+  const gStorage = fakeStorage();
+  const g = await edgeWith((_req, res) => { hits++; res.end(); }, active(), { storage: gStorage });
+  assert.equal((await fetch(`${g.url}/b?delete`, { method: 'POST', body: '<Delete><Object><Key>a/../../c</Key></Object></Delete>', headers: g.auth })).status, 400, 'a ".." segment');
+  assert.equal((await fetch(`${g.url}/b?delete`, { method: 'POST', body: '<Delete><Object><Key>x//y</Key></Object></Delete>', headers: g.auth })).status, 400);
+  assert.equal((await fetch(`${g.url}/b?delete`, { method: 'POST', body: 'not xml', headers: g.auth })).status, 400);
+  const split = await fetch(`${g.url}/b?delete`, { method: 'POST', body: '<Delete><Object><Key>a&#10;b</Key></Object><Object><Key>c</Key></Object></Delete>', headers: g.auth });
+  assert.equal(split.status, 400, 'a line break inside a key');
+  assert.equal(gStorage.calls.some((c) => c[0] === 'toTrash'), false, 'nothing is moved');
+  g.close();
+  assert.equal(hits, 0);
+  f.close();
+});
+
+test('edge: an overwrite refused after its old version was trashed still marks usage', async () => {
+  const storage = fakeStorage({ objects: ['b/old'] });
+  const e = await edgeWith((req, res) => { req.resume(); res.writeHead(500); res.end(); }, active({ remainingBytes: 1e6 }), { storage });
+  assert.equal((await fetch(`${e.url}/b/old`, { method: 'PUT', body: 'x', headers: e.auth })).status, 500);
+  assert.deepEqual(e.marks.wrote, ['u_aaaaaaaaaaaaaaaa']);
+  e.close();
+});
+
+test('edge: an append-only key cannot replace an object', async () => {
+  let hits = 0;
+  const storage = fakeStorage({ objects: ['b/k'] });
+  const e = await edgeWith((req, res) => { hits++; req.resume(); req.on('end', () => res.end()); }, active({ access: 'append' }), { storage });
+  const denied = await fetch(`${e.url}/b/k`, { method: 'PUT', body: 'x', headers: e.auth });
+  assert.equal(denied.status, 403);
+  assert.match(await denied.text(), /not replace/);
+  assert.equal((await fetch(`${e.url}/b/k?uploads`, { method: 'POST', headers: e.auth })).status, 403, 'nor by starting a multipart upload');
+  for (const q of ['partNumber=1', 'foo=1']) {
+    assert.equal((await fetch(`${e.url}/b/k?${q}`, { method: 'PUT', body: 'x', headers: e.auth })).status, 403, `nor with ?${q}, which rclone stores as the object`);
+  }
+  const encoded = await new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: e.port, method: 'PUT', path: '/b%2Fk', headers: { ...e.auth, 'content-length': 1 } }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject); req.end('x');
+  });
+  assert.equal(encoded, 400, 'nor through an encoded bucket separator');
+  assert.equal((await fetch(`${e.url}/b/fresh`, { method: 'PUT', body: 'x', headers: e.auth })).status, 200);
+  assert.equal(storage.calls.filter((c) => c[0] === 'toTrash').length, 0);
+  assert.equal(hits, 1);
+  e.close();
+});
+
+test('edge: one object is written by one request at a time, across keys; the lock goes with the answer', async () => {
+  let upstreamRelease;
+  const upstreamGate = new Promise((r) => { upstreamRelease = r; });
+  const storage = fakeStorage();
+  const e = await edgeWith(async (req, res) => { req.resume(); await upstreamGate; res.end(); }, active({ remainingBytes: 1e6 }), { storage });
+  const first = fetch(`${e.url}/b/k`, { method: 'PUT', body: 'x', headers: e.auth });
+  while (!storage.calls.some((c) => c[0] === 'exists')) await tick();
+  const other = await fetch(`${e.url}/b/k`, { method: 'PUT', body: 'y', headers: e.authFor('HBRBBBBBBBBBBBBBBBBB') });
+  assert.equal(other.status, 503, 'another key writing the same object meanwhile');
+  assert.equal((await fetch(`${e.url}/b/k`, { method: 'DELETE', headers: e.auth })).status, 503, 'nor deleting it');
+  upstreamRelease();
+  assert.equal((await first).status, 200);
+  assert.equal((await fetch(`${e.url}/b/k`, { method: 'PUT', body: 'y', headers: e.auth })).status, 200, 'free again once answered');
+  e.close();
+});
+
+test('edge: a completion that outlives its client keeps the object locked until it finishes', async () => {
+  let finish;
+  const finished = new Promise((r) => { finish = r; });
+  const storage = fakeStorage();
+  const e = await edgeWith(async (req, res) => {
+    req.resume();
+    if (req.method === 'POST') { await finished; return res.end('<CompleteMultipartUploadResult/>'); }
+    req.on('end', () => res.end());
+  }, active({ remainingBytes: 1e6 }), { storage });
+  const aborted = new AbortController();
+  const completing = fetch(`${e.url}/b/k?uploadId=u1`, { method: 'POST', body: '<x/>', headers: e.auth, signal: aborted.signal }).catch(() => null);
+  while (!storage.calls.some((c) => c[0] === 'exists')) await tick();
+  await tick();
+  aborted.abort();
+  await completing;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await fetch(`${e.url}/b/k`, { method: 'PUT', body: 'y', headers: e.auth })).status, 503, 'still locked while the completion runs');
+  finish();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await fetch(`${e.url}/b/k`, { method: 'PUT', body: 'y', headers: e.auth })).status, 200);
+  e.close();
+});
+
+test('edge: a batch delete is refused for a bad signature before its body arrives', async () => {
+  const e = await edgeWith((_req, res) => res.end(), active(), { storage: fakeStorage({ signed: false }) });
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request(`${e.url}/b?delete`, { method: 'POST', headers: e.auth }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject);
+    req.write('<Delete><Object>'); // and never finishes
+  });
+  assert.equal(status, 403);
+  e.close();
+});
+
+test('edge: storage operations count against the per-key concurrency limit', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const storage = fakeStorage({ gate });
+  const e = await edgeWith((req, res) => { req.resume(); req.on('end', () => res.end()); }, active({ access: 'append', remainingBytes: 1e9 }), { storage });
+  const put = (i) => fetch(`${e.url}/b/k${i}`, { method: 'PUT', body: 'x', headers: e.auth });
+  const first = Array.from({ length: 32 }, (_, i) => put(i));
+  while (storage.calls.length < 32) await tick();
+  assert.equal((await put(99)).status, 503, 'the 33rd concurrent check is refused');
+  assert.equal(storage.calls.length, 32);
+  release();
+  assert.deepEqual((await Promise.all(first)).map((r) => r.status), Array(32).fill(200));
+  e.close();
+});
+
 test('storesObject: only object and part uploads, and multipart completions', () => {
   const u = (path) => new URL(`http://x${path}`);
   assert.equal(storesObject('PUT', u('/b/k')), true);
   assert.equal(storesObject('PUT', u('/b/k?partNumber=1&uploadId=u')), true);
   assert.equal(storesObject('PUT', u('/b/k?X-Amz-Signature=s')), true);
+  assert.equal(storesObject('PUT', u('/b/k?x-id=PutObject')), true, 'what AWS SDK v3 sends');
+  for (const q of ['x-id=PutObject', 'partNumber=1', 'foo=1', 'uploadId=', 'uploadId=&partNumber=1']) {
+    assert.equal(mayReplace('PUT', u(`/b/k?${q}`)), true, `rclone stores a whole object for ?${q}`);
+  }
+  assert.equal(mayReplace('PUT', u('/b/k?partNumber=1&uploadId=u')), false, 'a part');
+  assert.equal(mayReplace('PUT', u('/b/k?tagging')), false, 'tags only');
+  assert.equal(mayReplace('POST', u('/b/k?uploadId=u&partNumber=1')), true, 'rclone completes it');
+  assert.equal(mayReplace('POST', u('/b/k?uploads')), true);
   assert.equal(storesObject('POST', u('/b/k?uploadId=u')), true);
   assert.equal(storesObject('PUT', u('/b')), false, 'creating a bucket');
   assert.equal(storesObject('PUT', u('/b/')), false);
@@ -530,9 +835,9 @@ test('edge: a chunked upload declaring zero bytes cannot carry a body', async ()
   e.close();
 });
 
-test('edge: a chunked batch delete is not held to the upload body cap', async () => {
-  let received = 0;
-  const e = await edgeWith((req, res) => { req.on('data', (c) => { received += c.length; }); req.on('end', () => res.end('<DeleteResult/>')); });
+test('edge: a chunked batch delete is read whole and not held to the upload body cap', async () => {
+  const storage = fakeStorage();
+  const e = await edgeWith((_req, res) => res.end(), active(), { storage });
   const xml = `<Delete>${'<Object><Key>some/object/key</Key></Object>'.repeat(200)}</Delete>`;
   const status = await new Promise((resolve, reject) => {
     const req = http.request(`${e.url}/b?delete`, { method: 'POST', headers: e.auth }, (res) => { res.resume(); resolve(res.statusCode); });
@@ -540,7 +845,8 @@ test('edge: a chunked batch delete is not held to the upload body cap', async ()
     req.write(xml); req.end(); // no Content-Length: sent with chunked transfer encoding
   });
   assert.equal(status, 200);
-  assert.equal(received, Buffer.byteLength(xml));
+  assert.ok(storage.calls.some((c) => c[0] === 'open'));
+  assert.equal(storage.calls.find((c) => c[0] === 'toTrash')[2].length, 200);
   e.close();
 });
 
@@ -572,4 +878,35 @@ test('edge: a measurement acknowledged during the disk check does not hand quota
   };
   assert.equal(await put('two'), 403);
   e.close();
+});
+
+test('trash: moves into one deletion folder, then removes the folders that emptied', async () => {
+  const runs = [];
+  const notEmpty = new Set(['db']);
+  const runImpl = async (_config, args) => {
+    if (args[0] === 'lsjson') {
+      const name = args[2].split(':')[1];
+      return name.endsWith('/gone') ? { code: 3 } : { code: 0, stdout: JSON.stringify({ IsDir: name.endsWith('/folder') }) };
+    }
+    runs.push(args.filter((a) => !a.startsWith('/')));
+    if (args[0] === 'rmdir') return { code: notEmpty.has(args[1].split(':')[1].slice('b/'.length)) ? 1 : 0 };
+    return { code: args[0] === 'moveto' && args[1].endsWith('/gone') ? 3 : 0 };
+  };
+  const storage = createStorage({ config: { tempDir: tmpdir() }, webUrl: 'http://web', token: 't', runImpl, now: () => Date.UTC(2026, 11, 25) });
+  await storage.toTrash({}, 'b', ['db/2026/dump.sql']);
+  assert.match(runs[0].join(' '), /^moveto harbor_tenant:b\/db\/2026\/dump\.sql harbor_tenant:\.trash\/20261225T000000000Z-[a-z2-7]{4}\/b\/db\/2026\/dump\.sql$/);
+  assert.deepEqual(runs.slice(1), [['rmdir', 'harbor_tenant:b/db/2026'], ['rmdir', 'harbor_tenant:b/db']], 'stops at a folder that is not empty');
+  runs.length = 0;
+  await storage.toTrash({}, 'b', ['gone']);
+  assert.equal(runs.length, 0, 'an object that is not there is no error, and nothing is moved');
+  await storage.toTrash({}, 'b', ['folder']);
+  assert.equal(runs.length, 0, 'a folder of that name is not the object: what is under it stays');
+  assert.equal(await storage.exists({}, 'b', 'folder'), false);
+  assert.equal(await storage.exists({}, 'b', 'x/1'), true);
+  runs.length = 0;
+  await storage.toTrash({}, 'b', ['x/1', 'x/2', 'top']);
+  assert.equal(runs[0][0], 'move');
+  assert.ok(runs[0].includes('--files-from-raw'));
+  assert.deepEqual(runs.slice(1), [['rmdir', 'harbor_tenant:b/x']]);
+  await assert.rejects(createStorage({ config: { tempDir: tmpdir() }, webUrl: 'http://web', token: 't', runImpl: async () => ({ code: 1 }) }).toTrash({}, 'b', ['k']));
 });

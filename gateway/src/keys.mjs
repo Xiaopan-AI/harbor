@@ -4,7 +4,10 @@ import { randomUUID } from 'node:crypto';
 import { unwrap } from './crypto.mjs';
 import { verifySigV4 } from './sigv4.mjs';
 
-const PUBLIC_FIELDS = ['status', 'readOnly', 'tenant', 'writable', 'remainingBytes'];
+const PUBLIC_FIELDS = ['status', 'access', 'readOnly', 'tenant', 'writable', 'remainingBytes'];
+
+/** read, append (add objects, never replace or delete them) or write. Web apps from before `access` send only readOnly. */
+export const accessOf = (state) => state.access ?? (state.readOnly ? 'read' : 'write');
 
 // Bytes a tenant has uploaded that the web app's stored usage does not include yet.
 //  - total/acked are cumulative: a measurement acknowledges "everything charged up to this
@@ -159,6 +162,17 @@ export function createActivity({ webUrl, token, intervalMs = 30_000, fetchImpl =
 // is reported for an email: the edge reads only the access key ID, and anyone can copy that. The
 // secret is fetched for each check and not kept. At most one check per key every `gapMs`, so
 // forged refusals cannot make the gateway look secrets up without end; a real client retries.
+// A key's wrapped secret and its account's wrapped storage passwords, fetched for one check and not
+// kept. null: no such key.
+export async function credentialsOf({ webUrl, token, fetchImpl = fetch }, accessKeyId) {
+  const response = await fetchImpl(`${webUrl}/api/internal/keys/${accessKeyId}`,
+    { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+  if (response.status === 404) return null;
+  if (response.status !== 200) throw new Error(`key lookup failed (${response.status})`);
+  const { wrappedSecret, tenant, wrappedPassword, wrappedPassword2 } = await response.json();
+  return { wrappedSecret, tenant, wrappedPassword, wrappedPassword2 };
+}
+
 export function createSignatureCheck({ webUrl, token, privateKey, gapMs = 10_000, fetchImpl = fetch, now = Date.now }) {
   const last = new Map(); // access key id -> when it was last checked
   return async (accessKeyId, request) => {
@@ -166,10 +180,7 @@ export function createSignatureCheck({ webUrl, token, privateKey, gapMs = 10_000
     for (const [id, at] of last) if (t - at >= gapMs) last.delete(id);
     if (last.has(accessKeyId)) return false;
     last.set(accessKeyId, t);
-    const response = await fetchImpl(`${webUrl}/api/internal/keys/${accessKeyId}`,
-      { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
-    if (response.status !== 200) return false;
-    const { wrappedSecret } = await response.json();
-    return !!wrappedSecret && verifySigV4(request, unwrap(privateKey, wrappedSecret), now());
+    const c = await credentialsOf({ webUrl, token, fetchImpl }, accessKeyId).catch(() => null);
+    return !!c?.wrappedSecret && verifySigV4(request, unwrap(privateKey, c.wrappedSecret), now());
   };
 }

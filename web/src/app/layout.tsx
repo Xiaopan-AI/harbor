@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { IBM_Plex_Mono, IBM_Plex_Sans } from 'next/font/google';
+import { cookies, headers } from 'next/headers';
+import { sessionCookie } from '@/lib/csp';
 import { env } from '@/lib/env';
 import { indexable, SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE, siteUrl } from '@/lib/site';
 import { Analytics } from './analytics';
@@ -25,12 +27,16 @@ export async function generateMetadata(): Promise<Metadata> {
 export const dynamic = 'force-dynamic';
 export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#F5F5F1' };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // Tag Manager runs only for signed-out visitors: on the same site as a session it could create
+  // an access key in the visitor's name and read the secret, whichever page it was loaded on.
+  const [jar, sent] = await Promise.all([cookies(), headers()]);
+  const gtm = jar.has(sessionCookie()) ? undefined : env().GTM_ID;
   return (
     <html lang="en" className={`${sans.variable} ${mono.variable}`}>
       <body>
         {children}
-        <Analytics id={env().GTM_ID} />
+        <Analytics id={gtm} nonce={sent.get('x-nonce') ?? undefined} />
       </body>
     </html>
   );

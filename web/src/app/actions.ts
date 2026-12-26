@@ -7,13 +7,13 @@ import { and, count, eq, isNull } from 'drizzle-orm';
 import { signIn, signOut } from '@logto/next/server-actions';
 import { z } from 'zod';
 import { db, schema } from '@/db';
-import { createBucket, deleteBucket, invalidate, listFolder, refreshUsage, type FolderEntry } from '@/lib/gateway';
+import { createBucket, deleteBucket, deleteFromTrash, invalidate, listFolder, listTrash, refreshUsage, restoreFromTrash, type FolderEntry } from '@/lib/gateway';
 import { isBucketName, newAccessKeyId, newCryptPassword, newSecretAccessKey, newTenantId } from '@/lib/ids';
 import { audit } from '@/lib/internal';
 import { normalizeInviteCode } from '@/lib/invite-code';
 import { MAX_KEYS_PER_USER } from '@/lib/quota';
 import { logtoConfig, requireTenant, requireUser } from '@/lib/session';
-import { checkUsageWarning, waitlistConfig } from '@/lib/notify';
+import { checkUsageWarning, notifyKeyCreated, waitlistConfig } from '@/lib/notify';
 import { siteUrl } from '@/lib/site';
 import { WARN_PERCENTS } from '@/lib/storage-emails';
 import { joinWaitlist, refId, type WaitlistSignup } from '@/lib/waitlist';
@@ -49,22 +49,24 @@ export async function redeemInvite(_: FormState, form: FormData): Promise<FormSt
 
 const NewKey = z.object({
   label: z.string().trim().min(1, 'Give the key a label.').max(60),
-  readOnly: z.boolean(),
+  access: z.enum(['write', 'append', 'read']),
   expiresInDays: z.union([z.literal(0), z.literal(30), z.literal(90), z.literal(365)]),
 });
 
 export async function createKey(_: FormState, form: FormData): Promise<FormState> {
   const user = await requireTenant();
-  const input = NewKey.safeParse({ label: form.get('label'), readOnly: form.get('access') === 'read', expiresInDays: Number(form.get('expires') ?? 0) });
+  const input = NewKey.safeParse({ label: form.get('label'), access: form.get('access'), expiresInDays: Number(form.get('expires') ?? 0) });
   if (!input.success) return { error: input.error.issues[0].message };
   const [{ n }] = await db().select({ n: count() }).from(schema.accessKeys)
     .where(and(eq(schema.accessKeys.userId, user.id), isNull(schema.accessKeys.revokedAt)));
   if (n >= MAX_KEYS_PER_USER) return { error: `You can have at most ${MAX_KEYS_PER_USER} active keys. Revoke one first.` };
   const id = newAccessKeyId(), secret = newSecretAccessKey();
-  const { label, readOnly, expiresInDays } = input.data;
-  await db().insert(schema.accessKeys).values({ id, userId: user.id, label, readOnly, wrappedSecret: wrap(secret),
+  const { label, access, expiresInDays } = input.data;
+  await db().insert(schema.accessKeys).values({ id, userId: user.id, label, access, readOnly: access === 'read', wrappedSecret: wrap(secret),
     expiresAt: expiresInDays ? new Date(Date.now() + expiresInDays * 86_400_000) : null });
-  await audit(user.id, 'key.create', { id, readOnly, expiresInDays });
+  await audit(user.id, 'key.create', { id, access, expiresInDays });
+  // Tells the owner, so a key someone else made in their name does not go unnoticed. Never blocks creation.
+  await notifyKeyCreated(user, { id, label, access }).catch((error) => console.error(`key-created email failed: ${error.message}`));
   revalidatePath('/keys');
   return { created: { id, secret, label } }; // the only time the secret leaves the server
 }
@@ -119,6 +121,41 @@ export async function listFolderAction(bucket: string, path: string): Promise<Fo
   try {
     return await listFolder(user, bucket, path);
   } catch { return { error: 'This folder could not be opened. Try again in a minute.' }; }
+}
+
+/** The dashboard's trash: one folder of it ('' for its deletions). */
+export async function listTrashAction(path: string): Promise<FolderListing> {
+  const user = await requireTenant();
+  try {
+    return await listTrash(user, path);
+  } catch { return { error: 'The trash could not be opened. Try again in a minute.' }; }
+}
+
+export type TrashResult = { error?: string; left?: number };
+
+/** Moves a trashed file or folder back where it was deleted from. The gateway checks the path. */
+export async function restoreAction(path: string, dir: boolean): Promise<TrashResult> {
+  const user = await requireTenant();
+  let left: number;
+  try {
+    ({ left } = await restoreFromTrash(user, path, dir));
+  } catch { return { error: 'This could not be restored. Try again in a minute.' }; }
+  await refreshUsage(user).catch((error) => console.error(error)); // the scheduler retries a failed measurement
+  await audit(user.id, 'trash.restore', { path, dir, left });
+  revalidatePath('/dashboard');
+  return { left };
+}
+
+/** Deletes a trashed file or folder for good; no path empties the trash. Only the dashboard can. */
+export async function deleteForeverAction(path: string | null, dir: boolean): Promise<TrashResult> {
+  const user = await requireTenant();
+  try {
+    await deleteFromTrash(user, path, dir);
+  } catch { return { error: 'This could not be deleted. Try again in a minute.' }; }
+  await refreshUsage(user).catch((error) => console.error(error));
+  await audit(user.id, path ? 'trash.delete' : 'trash.empty', path ? { path, dir } : {});
+  revalidatePath('/dashboard');
+  return {};
 }
 
 export type WaitlistState = { error?: string; email?: string; joined?: WaitlistSignup };

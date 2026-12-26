@@ -24,7 +24,10 @@ const keys = {
   HBRA1AAAAAAAAAAAAAAA: key('u_aaaaaaaaaaaaaaaa'),
   HBRA2AAAAAAAAAAAAAAA: key('u_aaaaaaaaaaaaaaaa'),
   HBRAROAAAAAAAAAAAAAA: key('u_aaaaaaaaaaaaaaaa', { readOnly: true }),
+  HBRAAPPENDAAAAAAAAAA: key('u_aaaaaaaaaaaaaaaa', { access: 'append' }),
   HBRAREVOKEAAAAAAAAAA: key('u_aaaaaaaaaaaaaaaa'),
+  HBRAREADAAAAAAAAAAAA: key('u_aaaaaaaaaaaaaaaa', { readOnly: true }), // first used after the trash test's changes: no cached listing
+  HBRATRASHAAAAAAAAAAA: key('u_aaaaaaaaaaaaaaaa'), // first used by the trash test, so it sees the bucket the dashboard just made
   HBRB1BBBBBBBBBBBBBBB: key('u_bbbbbbbbbbbbbbbb'),
 };
 const activity = [];
@@ -159,6 +162,23 @@ test('a read-only key can read but not write or delete', async () => {
   assert.equal((await s3call('HBRAROAAAAAAAAAAAAAA', 'DELETE', '/backups/dump.sql')).status, 403);
 });
 
+test('an append-only key adds new objects but cannot replace or delete them', async () => {
+  // Its own bucket, removed at the end, so the usage and explorer tests below see only theirs.
+  const A1 = 'HBRAAPPENDAAAAAAAAAA';
+  assert.equal((await admin('/buckets/create', { tenant: A, ...tenants[A], name: 'append-test' })).status, 200);
+  assert.equal((await s3call(A1, 'PUT', '/append-test/one.sql', 'first')).status, 200);
+  assert.equal((await s3call(A1, 'GET', '/append-test/one.sql')).text, 'first');
+  const again = await s3call(A1, 'PUT', '/append-test/one.sql', 'overwritten');
+  assert.equal(again.status, 403);
+  assert.match(again.text, /not replace/);
+  assert.equal((await s3call(A1, 'PUT', '/backups/dump.sql', 'x')).status, 403, 'an object another key wrote');
+  assert.equal((await s3call(A1, 'POST', '/append-test/one.sql', '', { uploads: '' })).status, 403, 'nor through a multipart upload');
+  assert.equal((await s3call(A1, 'DELETE', '/append-test/one.sql')).status, 403);
+  assert.equal((await s3call(A1, 'DELETE', '/append-test')).status, 403);
+  assert.equal((await s3call(A1, 'GET', '/append-test/one.sql')).text, 'first');
+  assert.equal((await admin('/buckets/delete', { tenant: A, ...tenants[A], name: 'append-test' })).status, 200);
+});
+
 test('revocation applies immediately after the web app invalidates the key', async () => {
   assert.equal((await s3call('HBRAREVOKEAAAAAAAAAA', 'GET', '/backups/dump.sql')).status, 200);
   keys.HBRAREVOKEAAAAAAAAAA.status = 'revoked';
@@ -203,10 +223,73 @@ test('presigned URLs work for up to 7 days, and longer ones are refused (by rclo
   await longer.text();
 });
 
+test('a read-and-write key\'s deletes and overwrites go to the trash, which only the dashboard reaches', async () => {
+  const W = 'HBRATRASHAAAAAAAAAAA', R = 'HBRAREADAAAAAAAAAAAA';
+  const trash = (path) => admin('/trash/list', { tenant: A, ...tenants[A], path });
+  // Every trashed file of this test's bucket: "<path in bucket>" -> [deletion folder, size].
+  async function trashed() {
+    const found = new Map();
+    async function walk(path, rel) {
+      for (const e of (await trash(path)).body.entries) {
+        if (e.dir) await walk(`${path}/${e.name}`, rel === null ? '' : `${rel}${e.name}/`);
+        else if (rel !== null) found.set(`${rel}${e.name}`, [path.split('/')[0], e.size]);
+      }
+    }
+    for (const d of (await trash('')).body.entries) {
+      if ((await trash(d.name)).body.entries.some((e) => e.name === 'trash-test')) await walk(`${d.name}/trash-test`, '');
+    }
+    return found;
+  }
+  assert.equal((await admin('/buckets/create', { tenant: A, ...tenants[A], name: 'trash-test' })).status, 200);
+  for (const [k, v] of [['a.sql', 'aaa'], ['dir/b.sql', 'bbbb'], ['c.sql', 'cc']]) assert.equal((await s3call(W, 'PUT', `/trash-test/${k}`, v)).status, 200);
+  assert.equal((await s3call(W, 'PUT', '/trash-test/a.sql', 'AAAAA')).status, 200, 'an overwrite');
+  assert.equal((await s3call(W, 'DELETE', '/trash-test/dir/b.sql')).status, 204);
+  const batch = await s3call(W, 'POST', '/trash-test', '<Delete><Object><Key>c.sql</Key></Object><Object><Key>never.sql</Key></Object></Delete>', { delete: '' });
+  assert.equal(batch.status, 200);
+  assert.match(batch.text, /<Deleted><Key>c\.sql<\/Key><\/Deleted>/);
+
+  assert.equal((await s3call(R, 'GET', '/trash-test/a.sql')).text, 'AAAAA');
+  for (const gone of ['dir/b.sql', 'c.sql']) assert.equal((await s3call(R, 'GET', `/trash-test/${gone}`)).status, 404, gone);
+  assert.deepEqual(Object.fromEntries([...(await trashed())].map(([k, [, size]]) => [k, size])), { 'a.sql': 3, 'dir/b.sql': 4, 'c.sql': 2 });
+  const listed = await s3call(W, 'GET', '/');
+  assert.match(listed.text, /<Name>trash-test<\/Name>/);
+  assert.doesNotMatch(listed.text, /\.trash/);
+  assert.equal((await s3call(W, 'GET', '/.trash')).status, 404);
+  assert.equal((await s3call(W, 'DELETE', '/.trash')).status, 404);
+  const usage = (await admin('/usage', { tenant: A, ...tenants[A] })).body;
+  assert.ok(!usage.buckets.some((b) => b.name.startsWith('.')));
+  assert.ok(usage.trash.bytes >= 9 && usage.trash.objects >= 3, JSON.stringify(usage.trash));
+  assert.equal(usage.bytes, usage.buckets.reduce((sum, b) => sum + b.bytes, usage.trash.bytes), 'the trash counts against the quota');
+  assert.ok(Date.parse(usage.trash.oldest) <= Date.now());
+
+  const files = await trashed();
+  const [bFolder] = files.get('dir/b.sql');
+  assert.deepEqual((await admin('/trash/restore', { tenant: A, ...tenants[A], path: `${bFolder}/trash-test/dir/b.sql` })).body, { left: 0 });
+  const [aFolder] = files.get('a.sql');
+  assert.deepEqual((await admin('/trash/restore', { tenant: A, ...tenants[A], path: `${aFolder}/trash-test/a.sql` })).body, { left: 1 }, 'a.sql exists again: the old version stays in the trash');
+  for (const path of ['../x', `${aFolder}/../../x`, `${aFolder}/trash-test/../..`]) {
+    assert.equal((await admin('/trash/restore', { tenant: A, ...tenants[A], path })).status, 400, path);
+  }
+  assert.equal((await admin('/trash/delete', { tenant: A, ...tenants[A], path: `${aFolder}/trash-test/a.sql` })).status, 200);
+  assert.equal((await admin('/trash/purge', { tenant: A, ...tenants[A] })).body.purged, 0, 'nothing is 30 days old');
+  const after = await trashed();
+  assert.deepEqual([...after.keys()], ['c.sql']);
+  const [cFolder] = after.get('c.sql');
+  assert.deepEqual((await admin('/trash/restore', { tenant: A, ...tenants[A], path: cFolder, dir: true })).body, { left: 0 }, 'a whole deletion');
+  assert.deepEqual((await admin('/buckets/list', { tenant: A, ...tenants[A], name: 'trash-test' })).body.entries.map((e) => e.name).sort(), ['a.sql', 'c.sql', 'dir']);
+  assert.equal((await trashed()).size, 0);
+  assert.equal((await s3call('HBRB1BBBBBBBBBBBBBBB', 'GET', '/trash-test/dir/b.sql')).status, 404, 'another tenant');
+
+  assert.equal((await admin('/trash/delete', { tenant: A, ...tenants[A] })).status, 200, 'empty the trash');
+  assert.deepEqual((await trash('')).body, { entries: [], total: 0 });
+  assert.equal((await admin('/buckets/delete', { tenant: A, ...tenants[A], name: 'trash-test' })).status, 200);
+});
+
 test('usage reports per-bucket size and object count', async () => {
   const usage = await admin('/usage', { tenant: A, ...tenants[A] });
   assert.equal(usage.status, 200);
   assert.deepEqual(usage.body.buckets, [{ name: 'backups', bytes: 12, objects: 1 }]);
+  assert.deepEqual(usage.body.trash, { bytes: 0, objects: 0, oldest: null });
   assert.equal(usage.body.bytes, 12);
   const empty = await admin('/usage', { tenant: 'u_cccccccccccccccc', ...tenants[A] });
   assert.deepEqual(empty.body.buckets, []);

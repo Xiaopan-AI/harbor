@@ -1,5 +1,5 @@
 import type { Email } from './email.ts';
-import { formatBytes } from './quota.ts';
+import { formatBytes, KEY_ACCESS, type KeyAccess } from './quota.ts';
 
 /** Choices for the storage warning; null means no warning. The "full" email cannot be turned off. */
 export const WARN_PERCENTS = [50, 55, 60, 65, 70, 75, 80, 85, 90, 95] as const;
@@ -66,6 +66,18 @@ export const EMAIL_KINDS = {
       body: 'After {expires}, apps using this key can no longer upload or read, so their backups will fail. Create a new key and put it in your backup app before then.',
       button: 'Create a new key',
       footer: 'You get this email once for each access key, 7 days before it expires.',
+    },
+  },
+  key_created: {
+    name: 'Access key created',
+    when: 'Someone signed in to the account creates an access key. Sent for every new key, so one made without the owner knowing is noticed.',
+    placeholders: { key_label: 'The key’s label', key_id: 'The access key ID', access: 'What it may do, e.g. Read and write', created: 'Date and time it was created, in UTC' },
+    defaults: {
+      subject: 'A new harbr.one access key was created: "{key_label}"',
+      heading: 'A new access key was created',
+      body: 'If you made this key, there is nothing to do.\n\nIf you did not, revoke it now and sign out of harbr.one everywhere: anyone holding it can reach your backups.',
+      button: 'Review your keys',
+      footer: 'You get this email for every access key created on your account.',
     },
   },
   invite: {
@@ -142,6 +154,7 @@ export type EmailFacts =
   | { kind: 'usage_warning'; usedBytes: number; quota: number; threshold: number }
   | { kind: 'storage_full'; usedBytes: number; quota: number }
   | { kind: 'key_expiry'; label: string; id: string; expiresAt: Date }
+  | { kind: 'key_created'; label: string; id: string; access: KeyAccess; createdAt: Date }
   | { kind: 'invite'; code: string };
 
 const utc = (d: Date) => `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
@@ -154,6 +167,12 @@ export function renderEmail(to: string, facts_: EmailFacts, copy: EmailCopy, sit
     top = facts([['Invite code', facts_.code]]);
     topText = `Invite code: ${facts_.code}`;
     cta = { href: `${site}/`, label: fill(copy.button, values) };
+  } else if (facts_.kind === 'key_created') {
+    const { label, id, access, createdAt } = facts_;
+    values = { key_label: label, key_id: id, access: KEY_ACCESS[access], created: utc(createdAt) };
+    top = facts([['Key', label], ['Access key ID', id], ['Access', values.access], ['Created', values.created]]);
+    topText = `Key: ${label}\nAccess key ID: ${id}\nAccess: ${values.access}\nCreated: ${values.created}`;
+    cta = { href: `${site}/keys`, label: fill(copy.button, values) };
   } else if (facts_.kind === 'key_expiry') {
     const { label, id, expiresAt } = facts_;
     values = { key_label: label, key_id: id, expires: utc(expiresAt), expires_date: expiresAt.toISOString().slice(0, 10) };
@@ -186,5 +205,6 @@ export const SAMPLE_FACTS: Record<EmailKind, EmailFacts> = {
   usage_warning: { kind: 'usage_warning', usedBytes: 412e9, quota: 500e9, threshold: 80 },
   storage_full: { kind: 'storage_full', usedBytes: 498.6e9, quota: 500e9 },
   key_expiry: { kind: 'key_expiry', label: 'my-server', id: 'HBRK7Q2M4XWZ8D3NPLA', expiresAt: new Date('2026-12-25T14:00:00Z') },
+  key_created: { kind: 'key_created', label: 'my-server', id: 'HBRK7Q2M4XWZ8D3NPLA', access: 'write', createdAt: new Date('2026-12-25T14:00:00Z') },
   invite: { kind: 'invite', code: 'K7QM-4XWZ-8D3P' },
 };

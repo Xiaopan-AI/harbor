@@ -50,7 +50,7 @@ export default async function Dashboard() {
 
       <section className="stack" aria-label="Buckets">
         <div className="row between" style={{ alignItems: 'flex-end' }}><h2>Buckets</h2><NewBucket /></div>
-        {user.buckets.length === 0 ? (
+        {user.buckets.length === 0 && !user.trashBytes && !user.trashOldestAt ? (
           <p className="panel muted">No buckets yet. Create one here, or let your S3 client create it.</p>
         ) : (
           <div className="table-wrap">
@@ -58,11 +58,12 @@ export default async function Dashboard() {
               <thead><tr><th scope="col">Name</th><th scope="col" className="num">Objects</th><th scope="col" className="num">Size</th><th scope="col"><span className="small" style={{ visibility: 'hidden' }}>Actions</span></th></tr></thead>
               <tbody>
                 {user.buckets.map((b) => <BucketRow key={b.name} bucket={b} />)}
+                {(user.trashBytes > 0 || user.trashOldestAt) && <BucketRow trash bucket={{ name: 'Trash', bytes: user.trashBytes, objects: 0 }} />}
               </tbody>
             </table>
           </div>
         )}
-        <p className="small muted">Everything here is encrypted at rest with keys unique to your account. Sizes update a few minutes after a write.</p>
+        <p className="small muted">Everything here is encrypted at rest with keys unique to your account. Sizes update a few minutes after a write. Files that read-and-write keys delete or upload over stay in the trash for 30 days, and count toward your storage until then.</p>
       </section>
     </div>
   );

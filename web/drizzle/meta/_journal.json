@@ -64,6 +64,13 @@
       "when": 1797578011355,
       "tag": "0008_drop_unused_account_flags",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798199554817,
+      "tag": "0009_soft_delete_trash",
+      "breakpoints": true
     }
   ]
 }

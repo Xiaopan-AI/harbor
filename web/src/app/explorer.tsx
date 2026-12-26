@@ -1,9 +1,15 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { listFolderAction, type FolderListing } from './actions';
-import { DeleteBucket } from './forms';
+import { deleteForeverAction, listFolderAction, listTrashAction, restoreAction, type FolderListing } from './actions';
+import { DeleteBucket, EmptyTrash } from './forms';
 import type { BucketUsage } from '@/db/schema';
 import { formatBytes } from '@/lib/quota';
+
+// A deletion folder of the trash is named by when it was made: 20261225T120000123Z-abcd.
+const deletedAt = (name: string) => {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})/.exec(name);
+  return m ? `Deleted ${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} UTC` : name;
+};
 
 const SHOWN = 8; // rows before "Show N more"
 const Chevron = ({ open }: { open: boolean }) => (
@@ -19,12 +25,18 @@ const File = () => (
 const plural = (n: number, word: string) => `${n.toLocaleString('en')} ${word}${n === 1 ? '' : 's'}`;
 const utc = (iso: string) => iso.slice(0, 16).replace('T', ' ');
 
-/** A row of the Overview's bucket table. Clicking the name opens the bucket under it, one folder at a time. */
-export function BucketRow({ bucket }: { bucket: BucketUsage }) {
+/**
+ * A row of the Overview's bucket table. Clicking the name opens the bucket under it, one folder at a
+ * time. With `trash`, the row is the account's trash instead: its top folders are deletions, and
+ * every entry can be restored or deleted for good.
+ */
+export function BucketRow({ bucket, trash = false }: { bucket: BucketUsage; trash?: boolean }) {
   const [path, setPath] = useState<string[] | null>(null); // null: closed
   const [listing, setListing] = useState<FolderListing | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [all, setAll] = useState(false);
+  const [confirming, setConfirming] = useState<string | null>(null); // the entry whose "Delete forever" was clicked once
+  const [note, setNote] = useState<{ error?: string; text?: string } | null>(null);
   const latest = useRef(0); // only the last click's answer is shown
   const here = useRef<HTMLSpanElement>(null);
   const moved = useRef(false);
@@ -33,14 +45,24 @@ export function BucketRow({ bucket }: { bucket: BucketUsage }) {
   const open = async (next: string[], label: string, fromInside = true) => {
     const mine = ++latest.current;
     setBusy(label);
-    const result = await listFolderAction(bucket.name, next.join('/')).catch(() => ({ error: 'This folder could not be opened. Try again in a minute.' }));
+    const result = await (trash ? listTrashAction(next.join('/')) : listFolderAction(bucket.name, next.join('/')))
+      .catch(() => ({ error: 'This folder could not be opened. Try again in a minute.' }));
     if (mine !== latest.current) return;
     moved.current = fromInside; // the clicked button is gone; keep keyboard focus at the current folder
-    setPath(next); setListing(result); setAll(false); setBusy(null);
+    setPath(next); setListing(result); setAll(false); setBusy(null); setConfirming(null);
   };
+  const act = async (name: string, dir: boolean, restore: boolean) => {
+    const at = [...(path ?? []), name].join('/');
+    setBusy(restore ? `Restoring ${name}` : `Deleting ${name}`); setConfirming(null);
+    const result = await (restore ? restoreAction(at, dir) : deleteForeverAction(at, dir)).catch(() => ({ error: 'That did not work. Try again in a minute.', left: undefined }));
+    setNote(result.error ? { error: result.error }
+      : { text: restore ? (result.left ? `${plural(result.left, 'file')} kept in the trash: a file with the same name exists again.` : `${name} restored.`) : `${name} deleted for good.` });
+    await open(path ?? [], bucket.name);
+  };
+  const label = (name: string, depth: number) => (trash && depth === 0 ? deletedAt(name) : name);
   const close = () => { latest.current++; setPath(null); setListing(null); setBusy(null); };
   const opened = path !== null || busy !== null;
-  const crumbs = [bucket.name, ...(path ?? [])];
+  const crumbs = [bucket.name, ...(path ?? [])]; // raw folder names; shown through label()
   const entries = listing && 'entries' in listing ? listing.entries : null;
   const shown = entries && (all ? entries : entries.slice(0, SHOWN));
   const summary = (() => {
@@ -58,42 +80,56 @@ export function BucketRow({ bucket }: { bucket: BucketUsage }) {
             <Chevron open={opened} />{bucket.name}
           </button>
         </th>
-        <td className="num">{bucket.objects.toLocaleString('en')}</td>
+        <td className="num">{trash ? <span className="small muted">kept 30 days</span> : bucket.objects.toLocaleString('en')}</td>
         <td className="num">{formatBytes(bucket.bytes)}</td>
-        <td className="num"><DeleteBucket name={bucket.name} /></td>
+        <td className="num">{trash ? <EmptyTrash /> : <DeleteBucket name={bucket.name} />}</td>
       </tr>
       {opened && (
         <tr className="explorer">
           <td colSpan={4}>
             <div className="row between" style={{ gap: '0 16px', minHeight: 48 }}>
               <nav aria-label={`Folder path in ${bucket.name}`} className="crumbs mono">
-                {crumbs.map((label, i) => i < crumbs.length - 1 ? (
+                {crumbs.map((name, i) => { const shown = i ? label(name, i - 1) : name; return i < crumbs.length - 1 ? (
                   <span key={i} className="row" style={{ gap: 8 }}>
-                    <button type="button" className="explore" onClick={() => open(crumbs.slice(1, i + 1), label)}>{label}</button>
+                    <button type="button" className="explore" onClick={() => open(crumbs.slice(1, i + 1), shown)}>{shown}</button>
                     <span aria-hidden="true" className="muted">/</span>
                   </span>
-                ) : <span key={i} ref={here} tabIndex={-1} aria-current="location" style={{ fontWeight: 500 }}>{label}</span>)}
+                ) : <span key={i} ref={here} tabIndex={-1} aria-current="location" style={{ fontWeight: 500 }}>{shown}</span>; })}
               </nav>
               <span role="status" className="small muted">{busy ? `Opening ${busy}…` : summary}</span>
             </div>
             {listing && 'error' in listing && <p className="error" role="alert">{listing.error}</p>}
+            {note?.error && <p className="error" role="alert">{note.error}</p>}
+            {note?.text && <p className="small muted" role="status">{note.text}</p>}
             {entries && !entries.length && <p className="panel muted">This folder is empty.</p>}
             {shown && shown.length > 0 && (
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th scope="col">Name</th><th scope="col" className="num">Size</th><th scope="col" className="num wide">Modified (UTC)</th></tr></thead>
+                  <thead><tr><th scope="col">Name</th><th scope="col" className="num">Size</th><th scope="col" className="num wide">Modified (UTC)</th>
+                    {trash && <th scope="col"><span className="small" style={{ visibility: 'hidden' }}>Actions</span></th>}</tr></thead>
                   <tbody>
                     {shown.map((e) => (
                       <tr key={e.name}>
                         <th scope="row" className="mono" style={{ fontWeight: 400, paddingBlock: 0 }}>
                           {e.dir ? (
-                            <button type="button" className="explore" onClick={() => open([...(path ?? []), e.name], e.name)}><Folder />{e.name}</button>
+                            <button type="button" className="explore" onClick={() => open([...(path ?? []), e.name], label(e.name, path?.length ?? 0))}><Folder />{label(e.name, path?.length ?? 0)}</button>
                           ) : (
                             <span className="entry"><File /><span>{e.name}<span className="when small muted">{utc(e.modified)} UTC</span></span></span>
                           )}
                         </th>
                         <td className="num">{formatBytes(e.size)}</td>
                         <td className="num muted wide">{utc(e.modified)}</td>
+                        {trash && (
+                          <td className="num" style={{ whiteSpace: 'nowrap' }}>
+                            <button type="button" className="linkish" disabled={!!busy} onClick={() => act(e.name, e.dir, true)}
+                              aria-label={`Restore ${label(e.name, path?.length ?? 0)}`}>Restore</button>{' · '}
+                            <button type="button" className="linkish" disabled={!!busy}
+                              onClick={() => (confirming === e.name ? act(e.name, e.dir, false) : setConfirming(e.name))}
+                              aria-label={`${confirming === e.name ? 'Confirm: delete' : 'Delete'} ${label(e.name, path?.length ?? 0)} forever`}>
+                              {confirming === e.name ? 'Confirm delete' : 'Delete forever'}
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>

@@ -6,11 +6,12 @@ import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { ConfigError, loadConfig } from './config.mjs';
 import { createActivity, createKeyCache, createSignatureCheck } from './keys.mjs';
+import { createStorage } from './trash.mjs';
 import { createEdge } from './edge.mjs';
 import { createAdmin } from './admin.mjs';
 import { serveArgs, serveEnv } from './rclone.mjs';
 
-const VERSION = '0.3.1';
+const VERSION = '0.4.0';
 const DRAIN_MS = 100_000; // keep below the platform's stop grace period
 const command = process.argv[2] ?? 'serve';
 
@@ -38,7 +39,8 @@ if (command === 'version') {
   const keys = createKeyCache({ webUrl: config.webUrl, token: config.internalToken });
   const activity = createActivity({ webUrl: config.webUrl, token: config.internalToken });
   const signedByHolder = createSignatureCheck({ webUrl: config.webUrl, token: config.internalToken, privateKey: config.privateKey });
-  const edge = createEdge({ keys, activity, signedByHolder, upstreamPort: config.rclonePort, tempDir: config.tempDir, minFreeBytes: config.minFreeBytes });
+  const storage = createStorage({ config, webUrl: config.webUrl, token: config.internalToken });
+  const edge = createEdge({ keys, activity, signedByHolder, storage, upstreamPort: config.rclonePort, tempDir: config.tempDir, minFreeBytes: config.minFreeBytes });
   const admin = createAdmin({ config, keys });
   edge.listen(config.port, '0.0.0.0');
   admin.listen(config.adminPort, '0.0.0.0');

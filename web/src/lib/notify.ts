@@ -4,7 +4,7 @@ import { db, schema } from '@/db';
 import { sendEmail, type Email } from './email';
 import { env } from './env';
 import { newInviteCode } from './ids';
-import { quotaBytes } from './quota';
+import { quotaBytes, type KeyAccess } from './quota';
 import { siteUrl } from './site';
 import { offboardSignups, type WaitlistConfig } from './waitlist';
 import { EMAIL_KINDS, EXPIRY_NOTICE_MS, FULL_EMAIL_GAP_MS, renderEmail, usageWarningStep, type EmailCopy, type EmailFacts, type EmailKind } from './storage-emails';
@@ -129,6 +129,13 @@ export async function warnExpiringKeys() {
     } catch (error) { console.error(error); }
   }
   return sent;
+}
+
+/** When a key is created: tells the account's owner, so a key made in their name is noticed. */
+// shortcut: sent once, not queued; a failed send is only logged. Queue it like key_expiry if delivery must be guaranteed.
+export async function notifyKeyCreated(user: User, key: { id: string; label: string; access: KeyAccess }) {
+  if (!emailEnabled() || !user.email) return;
+  await send(await compose(user.email, { kind: 'key_created', ...key, createdAt: new Date() }), `key-created/${key.id}`);
 }
 
 // ---- Invites from the waitlist ----
