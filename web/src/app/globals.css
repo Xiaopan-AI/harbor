@@ -74,7 +74,9 @@ thead th { font-size: 13px; font-weight: 500; color: var(--muted); }
 .explore { min-height: 44px; display: inline-flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: var(--link); font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; cursor: pointer; }
 .explore:hover { color: var(--link-hover); }
 .explorer > td { padding: 8px 16px 16px; background: var(--paper); }
-.explorer .table-wrap { border-radius: 8px; }
+.explorer .table-wrap { border-radius: 8px; contain: inline-size; } /* scrolls inside the bucket row instead of widening the bucket table */
+/* Trash rows stay one line, as on Admin: on phones the table scrolls sideways rather than stacking names a letter per line. */
+.explorer .trash :is(th, td, .explore, .entry) { white-space: nowrap; overflow-wrap: normal; }
 .explorer .num { width: 1%; white-space: nowrap; } /* sizes and dates take what they need; names get the rest */
 .explorer tbody :is(th, td) { padding-block: 11px; font-size: 14px; }
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; font-size: 14px; }
