@@ -104,7 +104,7 @@ export function BucketRow({ bucket, trash = false }: { bucket: BucketUsage; tras
             {entries && !entries.length && <p className="panel muted">This folder is empty.</p>}
             {shown && shown.length > 0 && (
               <div className="table-wrap">
-                <table>
+                <table className={trash ? 'trash' : undefined}>
                   <thead><tr><th scope="col">Name</th><th scope="col" className="num">Size</th><th scope="col" className="num wide">Modified (UTC)</th>
                     {trash && <th scope="col"><span className="small" style={{ visibility: 'hidden' }}>Actions</span></th>}</tr></thead>
                   <tbody>
