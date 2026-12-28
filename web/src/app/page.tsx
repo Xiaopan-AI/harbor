@@ -7,6 +7,7 @@ import { JsonLd, SiteFooter, SiteHeader } from './site';
 import { currentUser } from '@/lib/session';
 import { env } from '@/lib/env';
 import { waitlistConfig } from '@/lib/notify';
+import { BADGES } from '@/lib/badges';
 import { absolute, SITE_DESCRIPTION, SITE_NAME } from '@/lib/site';
 import { refId } from '@/lib/waitlist';
 
@@ -25,13 +26,6 @@ const FAQ = [
   { q: 'How does pricing work?', a: 'Every account starts with 1 GB free, no card needed. 500 GB is €2.99 a month, and each extra 250 GB adds €1.49, with more than 1 TB after a quick review. Prices exclude VAT. Restores and requests are free, and when your space is full, uploads stop: your bill never grows on its own.' },
   { q: 'Is my data safe?', a: 'Your files and their names are encrypted with keys unique to your account before they are stored, so they are unreadable at our storage provider. For backups that only you can ever read, use an app that also encrypts before uploading, such as restic.' },
   { q: 'What is harbr.one not for?', a: 'It is made for backups only: it does not host websites or public files. It keeps one copy and cannot lock backups against deletion, so keep a second copy of anything irreplaceable.' },
-];
-
-// Directory listings that link back to us. Add one line per badge; height is unified in CSS.
-const BADGES = [
-  { href: 'https://another.directory/tools/harbr-one', src: 'https://another.directory/badges/listed-light.svg', alt: 'Listed on Another Directory', width: 214, height: 48 },
-  { href: 'https://www.producthunt.com/products/harbr-one?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-harbr-one', src: 'https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1381551&theme=neutral&t=1798161830142', alt: 'harbr.one - A quiet place for your backups. | Product Hunt', width: 250, height: 54 },
-  { href: 'https://launchfree.io/listings/harbr-one.html', src: 'https://launchfree.io/badge-light.svg', alt: 'Listed on The Runway - LaunchFree.io', width: 250, height: 56 },
 ];
 
 export default async function Landing({ searchParams }: { searchParams: Promise<{ ref?: string | string[] }> }) {
